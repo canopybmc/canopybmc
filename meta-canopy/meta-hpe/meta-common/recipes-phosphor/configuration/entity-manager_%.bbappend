@@ -26,7 +26,7 @@ SRC_URI:append = " \
     file://hpe_ubm.json \
 "
 
-PACKAGECONFIG:append = " dts-vpd"
+PACKAGECONFIG:append = " dts-vpd validate-json"
 
 # Ensure that the configs are being copied before compile
 # for validate-json to run
