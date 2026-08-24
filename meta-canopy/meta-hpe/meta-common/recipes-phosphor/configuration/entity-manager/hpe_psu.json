@@ -29,7 +29,6 @@
                 "Name": "PSU_$ADDRESS - 87",
                 "PollRate": 10,
                 "PowerScaleFactor": 1,
-                "TempScaleFactor": 64,
                 "Thresholds": [
                     {
                         "Direction": "greater than",

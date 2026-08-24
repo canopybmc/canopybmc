@@ -33,7 +33,7 @@
                 }
             ],
             "Type": "TMP411",
-            "EntityId": "0x42",
+            "EntityId": 66,
             "EntityInstance": 2
         },
         {
@@ -171,7 +171,7 @@
             ],
             "Type": "GxpTempSensor",
             "DeviceName": "coretemp",
-            "EntityId": "0x42",
+            "EntityId": 66,
             "EntityInstance": 1
         },
         {
@@ -285,13 +285,9 @@
         {
             "Address": "0x4c",
             "Bus": "i2cmux@1/i2c1@1",
-            "CpuID": 1,
-            "DtsCritOffset": -2,
             "Name": "CPU 1",
             "PowerState": "On",
             "PresenceGpioName": "CPU1_PRSNT",
-            "PresenceGpioPolarity": "High",
-            "TempScaleFactor": 0.001,
             "Thresholds": [
                 {
                     "Direction": "greater than",
@@ -313,13 +309,9 @@
         {
             "Address": "0x48",
             "Bus": "i2cmux@1/i2c1@2",
-            "CpuID": 2,
-            "DtsCritOffset": -2,
             "Name": "CPU 2",
             "PowerState": "On",
             "PresenceGpioName": "CPU2_PRSNT",
-            "PresenceGpioPolarity": "High",
-            "TempScaleFactor": 0.001,
             "Thresholds": [
                 {
                     "Direction": "greater than",
@@ -517,7 +509,7 @@
             "Type": "Port"
         }
     ],
-    "Name": "chassis",
+    "Name": "HPE ProLiant DL325 Gen11",
     "Probe": "xyz.openbmc_project.Inventory.Decorator.Asset({'Model': 'HPE ProLiant DL325 Gen11'})",
     "Type": "Chassis",
     "xyz.openbmc_project.Inventory.Decorator.Asset": {
@@ -526,15 +518,5 @@
         "PartNumber": "$PartNumber",
         "SerialNumber": "$SerialNumber"
     },
-    "xyz.openbmc_project.Inventory.Decorator.AssetTag": {
-        "AssetTag": "HPE-OBMC-001"
-    },
-    "xyz.openbmc_project.Inventory.Item": {
-        "PrettyName": "ProLiant DL325 Gen11"
-    },
-    "xyz.openbmc_project.Inventory.Item.Board.Motherboard": {},
-    "xyz.openbmc_project.Inventory.Item.System": {
-        "PartNumber": "$PartNumber",
-        "SerialNumber": "$SerialNumber"
-    }
+    "xyz.openbmc_project.Inventory.Item.System": {}
 }
