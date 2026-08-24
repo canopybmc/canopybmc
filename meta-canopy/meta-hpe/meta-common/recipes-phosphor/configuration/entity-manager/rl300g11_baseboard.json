@@ -135,7 +135,7 @@
             ],
             "Type": "GxpTempSensor",
             "DeviceName": "coretemp",
-            "EntityId": "0x42",
+            "EntityId": 66,
             "EntityInstance": 1
         },
         {
@@ -249,7 +249,6 @@
         {
             "Address": "0x4f",
             "Bus": 1,
-            "CpuID": 1,
             "CurrScaleFactor": 1,
             "InScaleFactor": 1,
             "Labels": [
@@ -282,10 +281,9 @@
                 "iout4",
                 "iout5"
             ],
-            "Name": "CPU 1",
+            "Name": "CPU",
             "PowerScaleFactor": 1000,
             "PowerState": "On",
-            "TempScaleFactor": 1,
             "Thresholds": [
                 {
                     "Direction": "less than",
@@ -574,33 +572,23 @@
             "iout3_Name": "S0_DIMM_VR1_Curr",
             "iout4_Name": "S0_DIMM_VR2_Curr",
             "iout5_Name": "S0_RCA_VRD_Curr",
-            "power1_AddAssoc": "false",
             "power1_Name": "S0_Core_VRD_Pwr",
-            "power2_AddAssoc": "false",
             "power2_Name": "S0_SOC_VRD_Pwr",
             "power3_Name": "S0_DIMM_VR1_Pwr",
             "power4_Name": "S0_DIMM_VR2_Pwr",
             "power5_Name": "S0_RCA_VR_Pwr",
-            "temp10_AddAssoc": "false",
             "temp10_Name": "S0_DIMM_CH5_Temp",
-            "temp11_AddAssoc": "false",
             "temp11_Name": "S0_DIMM_CH6_Temp",
-            "temp12_AddAssoc": "false",
             "temp12_Name": "S0_DIMM_CH7_Temp",
             "temp13_Name": "S0_RCA_VR_Temp",
             "temp1_Name": "S0_SOC_Temp",
             "temp2_Name": "S0_SOC_VRD_Temp",
             "temp3_Name": "S0_DIMM_VRD_Temp",
             "temp4_Name": "S0_Core_VRD_Temp",
-            "temp5_AddAssoc": "false",
             "temp5_Name": "S0_DIMM_CH0_Temp",
-            "temp6_AddAssoc": "false",
             "temp6_Name": "S0_DIMM_CH1_Temp",
-            "temp7_AddAssoc": "false",
             "temp7_Name": "S0_DIMM_CH2_Temp",
-            "temp8_AddAssoc": "false",
             "temp8_Name": "S0_DIMM_CH3_Temp",
-            "temp9_AddAssoc": "false",
             "temp9_Name": "S0_DIMM_CH4_Temp",
             "vout0_Name": "S0_CPU_VCORE",
             "vout1_Name": "S0_SOC_Volt",
@@ -619,7 +607,7 @@
             "Type": "Port"
         }
     ],
-    "Name": "chassis",
+    "Name": "HPE ProLiant RL300 Gen11",
     "Probe": "xyz.openbmc_project.Inventory.Decorator.Asset({'Model': 'HPE ProLiant RL300 Gen11'})",
     "Type": "Chassis",
     "xyz.openbmc_project.Inventory.Decorator.Asset": {
@@ -628,19 +616,5 @@
         "PartNumber": "$PartNumber",
         "SerialNumber": "$SerialNumber"
     },
-    "xyz.openbmc_project.Inventory.Decorator.AssetTag": {
-        "AssetTag": "HPE-OBMC-001"
-    },
-    "xyz.openbmc_project.Inventory.Decorator.Ipmi": {
-        "EntityId": "0x07",
-        "EntityInstance": 1
-    },
-    "xyz.openbmc_project.Inventory.Item": {
-        "PrettyName": "ProLiant RL300 Gen11"
-    },
-    "xyz.openbmc_project.Inventory.Item.Board.Motherboard": {},
-    "xyz.openbmc_project.Inventory.Item.System": {
-        "PartNumber": "$PartNumber",
-        "SerialNumber": "$SerialNumber"
-    }
+    "xyz.openbmc_project.Inventory.Item.System": {}
 }

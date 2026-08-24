@@ -135,7 +135,7 @@
             ],
             "Type": "GxpTempSensor",
             "DeviceName": "coretemp",
-            "EntityId": "0x42",
+            "EntityId": 66,
             "EntityInstance": 1
         },
         {
@@ -386,8 +386,7 @@
                 "CompatibleHardware": "com.hpe.Hardware.ProLiantDL380aG11.SPI.Host",
                 "VendorIANA": 47196
             },
-            "MuxOutputs": [
-            ],
+            "MuxOutputs": [],
             "Name": "UEFIPrimary",
             "Offset": 33554432,
             "SPIControllerIndex": 1,
@@ -395,7 +394,7 @@
             "Type": "HostSPIFlash"
         }
     ],
-    "Name": "chassis",
+    "Name": "HPE ProLiant DL380a Gen11",
     "Probe": "xyz.openbmc_project.Inventory.Decorator.Asset({'Model': 'HPE ProLiant DL380a Gen11'})",
     "Type": "Chassis",
     "xyz.openbmc_project.Inventory.Decorator.Asset": {
@@ -404,15 +403,5 @@
         "PartNumber": "$PartNumber",
         "SerialNumber": "$SerialNumber"
     },
-    "xyz.openbmc_project.Inventory.Decorator.AssetTag": {
-        "AssetTag": "HPE-OBMC-001"
-    },
-    "xyz.openbmc_project.Inventory.Item": {
-        "PrettyName": "ProLiant DL380a Gen11"
-    },
-    "xyz.openbmc_project.Inventory.Item.Board.Motherboard": {},
-    "xyz.openbmc_project.Inventory.Item.System": {
-        "PartNumber": "$PartNumber",
-        "SerialNumber": "$SerialNumber"
-    }
+    "xyz.openbmc_project.Inventory.Item.System": {}
 }

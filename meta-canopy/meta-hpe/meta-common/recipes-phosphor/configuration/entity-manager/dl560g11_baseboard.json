@@ -135,7 +135,7 @@
             ],
             "Type": "GxpTempSensor",
             "DeviceName": "coretemp",
-            "EntityId": "0x42",
+            "EntityId": 66,
             "EntityInstance": 1
         },
         {
@@ -382,7 +382,7 @@
             "Type": "Port"
         }
     ],
-    "Name": "chassis",
+    "Name": "HPE ProLiant DL560 Gen11",
     "Probe": "xyz.openbmc_project.Inventory.Decorator.Asset({'Model': 'HPE ProLiant DL560 Gen11'})",
     "Type": "Chassis",
     "xyz.openbmc_project.Inventory.Decorator.Asset": {
@@ -391,15 +391,5 @@
         "PartNumber": "$PartNumber",
         "SerialNumber": "$SerialNumber"
     },
-    "xyz.openbmc_project.Inventory.Decorator.AssetTag": {
-        "AssetTag": "HPE-OBMC-001"
-    },
-    "xyz.openbmc_project.Inventory.Item": {
-        "PrettyName": "ProLiant DL560 Gen11"
-    },
-    "xyz.openbmc_project.Inventory.Item.Board.Motherboard": {},
-    "xyz.openbmc_project.Inventory.Item.System": {
-        "PartNumber": "$PartNumber",
-        "SerialNumber": "$SerialNumber"
-    }
+    "xyz.openbmc_project.Inventory.Item.System": {}
 }
