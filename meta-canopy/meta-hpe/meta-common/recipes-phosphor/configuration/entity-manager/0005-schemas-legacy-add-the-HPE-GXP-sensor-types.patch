@@ -1,0 +1,75 @@
+From a6a1407500cbf3087a1d3798dc7f50ad9685c155 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Thu, 3 Sep 2026 16:41:50 +0200
+Subject: [PATCH] schemas: legacy: add the HPE GXP sensor types
+
+The HPE ProLiant Gen11 configurations use sensor types that the legacy
+schema doesn't know, so the configurations fail validation.
+
+- GxpTempSensor provides the on-die temperature sensor. It has no I2C
+  bus and address. hwmontempsensor matches it by its DeviceName instead,
+  so a TempSensor needs either Bus and Address or DeviceName.
+- SPD5118 is used for DDR5 DIMM temperature sensors.
+- gxp_psu is the GXP PSU driver, which psusensor reads.
+
+Upstream-Status: Pending
+Change-Id: I24c6e4366741fe01818361a027b426c1c4256625
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ schemas/legacy.json | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/schemas/legacy.json b/schemas/legacy.json
+index e3e1a1c..90b4e97 100644
+--- a/schemas/legacy.json
++++ b/schemas/legacy.json
+@@ -748,6 +748,9 @@
+                 "ScaleValue": {
+                     "$ref": "#/$defs/Types/ScaleValue"
+                 },
++                "DeviceName": {
++                    "$ref": "#/$defs/Types/Name"
++                },
+                 "Type": {
+                     "enum": [
+                         "ADM1021",
+@@ -759,6 +762,7 @@
+                         "EMC1413",
+                         "EMC1414",
+                         "G751",
++                        "GxpTempSensor",
+                         "HDC1080",
+                         "JC42",
+                         "KB9002",
+@@ -775,6 +779,7 @@
+                         "PT5161L",
+                         "SBTSI",
+                         "SI7020",
++                        "SPD5118",
+                         "TMP100",
+                         "TMP1075",
+                         "TMP112",
+@@ -791,7 +796,11 @@
+                     ]
+                 }
+             },
+-            "required": ["Name", "Type", "Bus", "Address"],
++            "required": ["Name", "Type"],
++            "anyOf": [
++                { "required": ["Bus", "Address"] },
++                { "required": ["DeviceName"] }
++            ],
+             "type": "object"
+         },
+         "NVME1000": {
+@@ -1060,6 +1069,7 @@
+                         "RAA229640",
+                         "RTQ6056",
+                         "SBRMI",
++                        "gxp_psu",
+                         "smpro_hwmon",
+                         "SQ52206",
+                         "SY24655",
+-- 
+2.56.0
+
