@@ -1,0 +1,281 @@
+From e3ce86a01cf69c613c70d0807937291c227d252d Mon Sep 17 00:00:00 2001
+From: Pedro Maione <pedro.maione@9elements.com>
+Date: Wed, 25 Nov 2026 22:28:28 +0100
+Subject: [PATCH] fansensor: report failed fans from hwmon fanN_fault
+
+hwmon fan drivers report a failed fan through fanN_fault, but
+fansensor ignores the file, so a failed fan is never reported.
+psusensor already reads it for PSU fans.
+
+When a fan's channel has a fanN_fault file, publish
+xyz.openbmc_project.State.Decorator.OperationalStatus on the fan's
+inventory item and refresh Functional on every presence poll. bmcweb
+reports Functional as the fan's Health. Changes are logged with the
+ResourceEvent ResourceStatusChangedCritical and ResourceStatusChangedOK
+messages.
+
+The file is only read while the fan is present, because some
+controllers flag empty slots as failed. A failed fan that is pulled
+becomes functional without logging ResourceStatusChangedOK, since
+PresenceGpio already logs the removal.
+
+Tested: On an HPE DL365 Gen11 with fans 3-7 installed and the host on,
+        the empty slots 1-2 read fanN_fault=1, all 7 fans report
+        Functional true, and fansensor logs no health event. Not tested
+        with a failed fan.
+        The DL365 Gen11 is not upstream yet. Downstream config in [1].
+
+References:
+[1] https://github.com/canopybmc/canopybmc/blob/549e429c03fab033810a4a86aa7e4612dee4a8ba/meta-canopy/meta-hpe/meta-common/recipes-phosphor/configuration/entity-manager/dl365g11_baseboard.json
+
+Upstream-Status: Submitted [Gerrit, https://gerrit.openbmc.org/c/openbmc/dbus-sensors/+/98610]
+Signed-off-by: Pedro Maione <pedro.maione@9elements.com>
+---
+ src/fan/FanItem.cpp | 86 ++++++++++++++++++++++++++++++++++++++++++---
+ src/fan/FanItem.hpp | 13 +++++--
+ src/fan/FanMain.cpp | 26 ++++++++++++--
+ 3 files changed, 117 insertions(+), 8 deletions(-)
+
+diff --git a/src/fan/FanItem.cpp b/src/fan/FanItem.cpp
+index 2123912..e05120b 100644
+--- a/src/fan/FanItem.cpp
++++ b/src/fan/FanItem.cpp
+@@ -5,12 +5,16 @@
+ 
+ #include <boost/asio/error.hpp>
+ #include <boost/asio/io_context.hpp>
++#include <phosphor-logging/lg2.hpp>
+ #include <sdbusplus/asio/object_server.hpp>
+ #include <sdbusplus/message/native_types.hpp>
+ #include <xyz/openbmc_project/Inventory/Item/Fan/common.hpp>
+ #include <xyz/openbmc_project/Inventory/Item/common.hpp>
++#include <xyz/openbmc_project/State/Decorator/OperationalStatus/common.hpp>
+ 
+ #include <chrono>
++#include <filesystem>
++#include <fstream>
+ #include <memory>
+ #include <string>
+ #include <utility>
+@@ -19,6 +23,8 @@
+ using ItemIntf = sdbusplus::common::xyz::openbmc_project::inventory::Item;
+ using ItemFanIntf =
+     sdbusplus::common::xyz::openbmc_project::inventory::item::Fan;
++using OperationalStatusIntf = sdbusplus::common::xyz::openbmc_project::state::
++    decorator::OperationalStatus;
+ 
+ static constexpr unsigned int pollIntervalMs = 1000;
+ 
+@@ -26,8 +32,10 @@ FanItem::FanItem(sdbusplus::asio::object_server& objectServer,
+                  boost::asio::io_context& io, const std::string& name,
+                  const sdbusplus::object_path& configPath,
+                  const std::string& sensorPath,
+-                 std::shared_ptr<PresenceGpio> presenceGpio) :
+-    objServer(objectServer), pollTimer(io), presence(std::move(presenceGpio))
++                 std::shared_ptr<PresenceGpio> presenceGpio,
++                 const std::filesystem::path& faultPath) :
++    objServer(objectServer), pollTimer(io), presence(std::move(presenceGpio)),
++    faultPath(faultPath), name(name)
+ {
+     sdbusplus::object_path path =
+         "/xyz/openbmc_project/inventory/" + escapeName(name);
+@@ -48,6 +56,15 @@ FanItem::FanItem(sdbusplus::asio::object_server& objectServer,
+                             {"cooling", "cooled_by", configPath.parent_path()},
+                         });
+     itemAssoc->initialize();
++
++    if (!faultPath.empty())
++    {
++        statusIface =
++            objectServer.add_interface(path, OperationalStatusIntf::interface);
++        statusIface->register_property(
++            OperationalStatusIntf::property_names::functional, functional);
++        statusIface->initialize();
++    }
+ }
+ 
+ FanItem::~FanItem()
+@@ -56,6 +73,7 @@ FanItem::~FanItem()
+     objServer.remove_interface(itemIface);
+     objServer.remove_interface(fanIface);
+     objServer.remove_interface(itemAssoc);
++    objServer.remove_interface(statusIface);
+ }
+ 
+ void FanItem::start()
+@@ -65,8 +83,12 @@ void FanItem::start()
+ 
+ void FanItem::update()
+ {
+-    itemIface->set_property(ItemIntf::property_names::present,
+-                            presence->isPresent());
++    bool present = presence->isPresent();
++    itemIface->set_property(ItemIntf::property_names::present, present);
++    if (statusIface)
++    {
++        updateFunctional(present);
++    }
+ 
+     std::weak_ptr<FanItem> weakRef = weak_from_this();
+     pollTimer.expires_after(std::chrono::milliseconds(pollIntervalMs));
+@@ -82,3 +104,59 @@ void FanItem::update()
+         }
+     });
+ }
++
++// fanN_fault is only read while the fan is present. Some controllers
++// also flag empty slots, reporting both motors of an empty slot as
++// failed, so without the presence check every absent fan would be
++// reported as failed.
++void FanItem::updateFunctional(bool present)
++{
++    bool newFunctional = true;
++    if (present)
++    {
++        std::ifstream faultFile(faultPath);
++        int fault = 0;
++        if (!(faultFile >> fault))
++        {
++            if (!faultReadFailed)
++            {
++                lg2::error("Failed to read '{PATH}'", "PATH", faultPath);
++                faultReadFailed = true;
++            }
++            return;
++        }
++        faultReadFailed = false;
++        newFunctional = fault == 0;
++    }
++
++    if (newFunctional == functional)
++    {
++        return;
++    }
++    functional = newFunctional;
++    statusIface->set_property(OperationalStatusIntf::property_names::functional,
++                              functional);
++
++    // A failed fan that is pulled becomes functional again. PresenceGpio
++    // already logs the removal, so do not report it as recovered.
++    if (!present)
++    {
++        return;
++    }
++
++    if (functional)
++    {
++        lg2::info("{NAME} health status changed to OK", "NAME", name,
++                  "REDFISH_MESSAGE_ID",
++                  std::string("ResourceEvent.1.0.ResourceStatusChangedOK"),
++                  "REDFISH_MESSAGE_ARGS", name + ",OK");
++    }
++    else
++    {
++        lg2::error(
++            "{NAME} health status changed to Critical", "NAME", name,
++            "REDFISH_MESSAGE_ID",
++            std::string("ResourceEvent.1.0.ResourceStatusChangedCritical"),
++            "REDFISH_MESSAGE_ARGS", name + ",Critical");
++    }
++}
+diff --git a/src/fan/FanItem.hpp b/src/fan/FanItem.hpp
+index e9bce19..8577392 100644
+--- a/src/fan/FanItem.hpp
++++ b/src/fan/FanItem.hpp
+@@ -7,12 +7,14 @@
+ #include <sdbusplus/asio/object_server.hpp>
+ #include <sdbusplus/message/native_types.hpp>
+ 
++#include <filesystem>
+ #include <memory>
+ #include <string>
+ 
+ // Inventory item of a fan with a presence GPIO, published at
+ // /xyz/openbmc_project/inventory/<name> and associated with the board that
+-// configures the fan.
++// configures the fan. If the fan controller reports fan failures through a
++// hwmon fanN_fault file, the item also reports whether the fan is functional.
+ class FanItem : public std::enable_shared_from_this<FanItem>
+ {
+   public:
+@@ -20,7 +22,8 @@ class FanItem : public std::enable_shared_from_this<FanItem>
+             boost::asio::io_context& io, const std::string& name,
+             const sdbusplus::object_path& configPath,
+             const std::string& sensorPath,
+-            std::shared_ptr<PresenceGpio> presenceGpio);
++            std::shared_ptr<PresenceGpio> presenceGpio,
++            const std::filesystem::path& faultPath);
+     FanItem(const FanItem&) = delete;
+     FanItem& operator=(const FanItem&) = delete;
+     ~FanItem();
+@@ -31,9 +34,15 @@ class FanItem : public std::enable_shared_from_this<FanItem>
+     sdbusplus::asio::object_server& objServer;
+     boost::asio::steady_timer pollTimer;
+     std::shared_ptr<PresenceGpio> presence;
++    std::filesystem::path faultPath;
++    std::string name;
+     std::shared_ptr<sdbusplus::asio::dbus_interface> itemIface;
+     std::shared_ptr<sdbusplus::asio::dbus_interface> fanIface;
+     std::shared_ptr<sdbusplus::asio::dbus_interface> itemAssoc;
++    std::shared_ptr<sdbusplus::asio::dbus_interface> statusIface;
++    bool functional = true;
++    bool faultReadFailed = false;
+ 
+     void update();
++    void updateFunctional(bool present);
+ };
+diff --git a/src/fan/FanMain.cpp b/src/fan/FanMain.cpp
+index 649586b..56261ec 100644
+--- a/src/fan/FanMain.cpp
++++ b/src/fan/FanMain.cpp
+@@ -537,6 +537,20 @@ static std::optional<FanConnector> setupConnector(
+     return result;
+ }
+ 
++// The hwmon fanN_fault file of fan channel @index, if the driver has one.
++static std::filesystem::path findFaultPath(
++    const std::filesystem::path& directory, size_t index)
++{
++    std::filesystem::path faultPath =
++        directory / ("fan" + std::to_string(index + 1) + "_fault");
++    std::error_code ec;
++    if (!std::filesystem::exists(faultPath, ec))
++    {
++        return {};
++    }
++    return faultPath;
++}
++
+ // A fan whose Connector lists no tachometer is driven by its PWM channel
+ // alone. entity-manager does not publish empty arrays, so "Tachs": [] shows up
+ // as a Connector without Tachs.
+@@ -660,11 +674,19 @@ static void createTachlessFans(
+             {
+                 continue;
+             }
++            std::filesystem::path faultPath;
++            auto findIndex = findBase->second.find("Index");
++            if (findIndex != findBase->second.end())
++            {
++                faultPath = findFaultPath(
++                    directory, std::visit(VariantToUnsignedIntVisitor(),
++                                          findIndex->second));
++            }
+             auto fanItem = std::make_shared<FanItem>(
+                 objectServer, io, sensorName, path,
+                 "/xyz/openbmc_project/sensors/fan_pwm/" +
+                     sensor_paths::escapePathForDbus(connector->pwmName),
+-                presenceGpio);
++                presenceGpio, faultPath);
+             fanItem->start();
+             fanItems[sensorName] = std::move(fanItem);
+         }
+@@ -815,7 +837,7 @@ static void createSensorsFromConfigs(
+             auto fanItem = std::make_shared<FanItem>(
+                 objectServer, io, sensorName, *interfacePath,
+                 "/xyz/openbmc_project/sensors/fan_tach/" + tachSensor->name,
+-                presenceGpio);
++                presenceGpio, findFaultPath(directory, index));
+             fanItem->start();
+             fanItems[sensorName] = std::move(fanItem);
+         }

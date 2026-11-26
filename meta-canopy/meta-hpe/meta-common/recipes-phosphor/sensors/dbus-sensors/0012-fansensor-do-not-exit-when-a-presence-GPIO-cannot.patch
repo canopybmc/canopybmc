@@ -1,0 +1,59 @@
+From b3300be9bbf4891e13fd97371b56f67566f04fc5 Mon Sep 17 00:00:00 2001
+From: Pedro Maione <pedro.maione@9elements.com>
+Date: Wed, 25 Nov 2026 22:28:28 +0100
+Subject: [PATCH] fansensor: do not exit when a presence GPIO cannot be
+ set up
+
+The PresenceGpio constructors throw std::runtime_error when the GPIO
+named in a fan's Presence configuration does not exist or cannot be
+requested, but getPresenceGpio() only catches std::system_error. A
+misspelled PinName, or a line held by another consumer, terminates
+fansensor and takes every fan PWM sensor down with it.
+
+Catch std::runtime_error, which std::system_error derives from, so the
+error is logged and the fan is created without presence detection.
+
+Tested: On an HPE DL365 Gen11 with the whole series applied and the
+        Presence PinName of fan 3 set to a GPIO line that does not
+        exist, fansensor keeps running. Fan 3 keeps its PWM sensor
+        without an inventory item, and the other 6 fans are unchanged.
+        The DL365 Gen11 is not upstream yet. Downstream config in [1].
+        fansensor logs:
+
+```
+Failed to create GPIO monitor object for 'fan3-installed-does-not-exist' / 'Fan 3': 'Failed to find GPIO fan3-installed-does-not-exist'
+```
+
+References:
+[1] https://github.com/canopybmc/canopybmc/blob/549e429c03fab033810a4a86aa7e4612dee4a8ba/meta-canopy/meta-hpe/meta-common/recipes-phosphor/configuration/entity-manager/dl365g11_baseboard.json
+
+Upstream-Status: Submitted [Gerrit, https://gerrit.openbmc.org/c/openbmc/dbus-sensors/+/98606]
+Signed-off-by: Pedro Maione <pedro.maione@9elements.com>
+---
+ src/fan/FanMain.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/fan/FanMain.cpp b/src/fan/FanMain.cpp
+index 10f6594..03b84d2 100644
+--- a/src/fan/FanMain.cpp
++++ b/src/fan/FanMain.cpp
+@@ -48,6 +48,7 @@
+ #include <memory>
+ #include <optional>
+ #include <regex>
++#include <stdexcept>
+ #include <string>
+ #include <string_view>
+ #include <system_error>
+@@ -444,7 +445,7 @@ static std::shared_ptr<PresenceGpio> getPresenceGpio(
+         }
+         presenceGpios[*pinName] = presenceGpio;
+     }
+-    catch (const std::system_error& e)
++    catch (const std::runtime_error& e)
+     {
+         lg2::error("Failed to create GPIO monitor object for "
+                    "'{PIN_NAME}' / '{SENSOR_NAME}': '{ERROR}'",
+-- 
+2.39.5
+
