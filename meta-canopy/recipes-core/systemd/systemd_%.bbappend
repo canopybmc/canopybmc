@@ -1,15 +1,28 @@
-# Remove once https://gerrit.openbmc.org/c/openbmc/openbmc/+/95968 is merged
-EXTRA_OEMESON:append = " \
-        -Dukify=disabled \
-        -Dsysinstall=false \
-        ${@bb.utils.contains('PACKAGECONFIG', 'repart', '', '-Dfdisk=disabled', d)} \
-        -Dhwdb=false \
-        "
+# Backport of the following openembedded-core commits, drop once OpenBMC
+# picks them up:
+#   6feb8fee75 systemd: add ukify packageconfig
+#   2ea15e0cf3 systemd: add sysinstall packageconfig
+#   9781d2da2c systemd: add hwdb packageconfig
+#   6327636672 systemd: add fdisk packageconfig
+PACKAGECONFIG[fdisk] = "-Dfdisk=enabled,-Dfdisk=disabled"
+PACKAGECONFIG[hwdb] = "-Dhwdb=true,-Dhwdb=false"
+PACKAGECONFIG[sysinstall] = "-Dsysinstall=true,-Dsysinstall=false"
+PACKAGECONFIG[ukify] = "-Dukify=enabled,-Dukify=disabled"
+
+RRECOMMENDS:${PN}:remove = "${@bb.utils.contains('PACKAGECONFIG', 'hwdb', '', 'udev-hwdb', d)}"
+
+python __anonymous() {
+    if bb.utils.contains('PACKAGECONFIG', 'repart', True, False, d) and not bb.utils.contains('PACKAGECONFIG', 'fdisk', True, False, d):
+        bb.error("PACKAGECONFIG[repart] requires PACKAGECONFIG[openssl] and PACKAGECONFIG[fdisk]")
+
+    if bb.utils.contains('PACKAGECONFIG', 'homed', True, False, d) and not bb.utils.contains('PACKAGECONFIG', 'fdisk', True, False, d):
+        bb.error("PACKAGECONFIG[homed] requires PACKAGECONFIG[userdb], PACKAGECONFIG[openssl], PACKAGECONFIG[cryptsetup] and PACKAGECONFIG[fdisk]")
+
+    if bb.utils.contains('PACKAGECONFIG', 'sysinstall', True, False, d) and not bb.utils.contains('PACKAGECONFIG', 'repart', True, False, d):
+        bb.warn("PACKAGECONFIG[sysinstall] may call commands from PACKAGECONFIG[repart]. Consider adding it")
+}
 
 do_install:append() {
-    # Remove once https://gerrit.openbmc.org/c/openbmc/openbmc/+/95968 is merged
-    rm ${D}${bindir}/bootctl
-
     for f in systemd-storage-block systemd-storage-fs systemd-report \
              systemd-report-basic systemd-report-cgroup; do
         rm ${D}${nonarch_libdir}/systemd/${f}
