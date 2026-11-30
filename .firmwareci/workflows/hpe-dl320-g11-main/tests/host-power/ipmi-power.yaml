@@ -1,0 +1,203 @@
+name: IPMI host power control
+description: >-
+  The host's power follows the IPMI chassis control commands: power off, power
+  on, power cycle and soft shutdown each lead to the chassis power state they
+  promise. Before the soft shutdown, the host OS at the DUT attribute Host
+  answers on its SSH port. The host is on at the end.
+
+defaults:
+  local: &local
+    proto: local
+  lan: &lan
+    host: "[[attributes.BMC]]"
+    port: "[[attributes.IPMIPort]]"
+    user: "[[attributes.BMCUser]]"
+    password: "[[attributes.BMCPassword]]"
+    cipher: 17
+
+stages:
+  - name: IPMI host power control
+    steps:
+      # Waits until the BMC answers IPMI over LAN.
+      - cmd: ipmi
+        name: IPMI answers over LAN
+        transport: *local
+        parameters:
+          lan: *lan
+          get: device/ipmi-version
+          retry: {timeout: 10m, interval: 10s}
+          expect: {eq: "2.0"}
+
+      - cmd: ipmi
+        name: The host is powered on first
+        transport: *local
+        parameters:
+          lan: *lan
+          set: chassis/power
+          value: "on"
+          expect: {completion: 0}
+
+      - cmd: ipmi
+        name: Chassis power reads on
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: chassis/power
+          retry: {timeout: 5m, interval: 5s}
+          expect: {eq: on}
+
+      - cmd: ipmi
+        name: Chassis power off is accepted
+        transport: *local
+        parameters:
+          lan: *lan
+          set: chassis/power
+          value: "off"
+          expect: {completion: 0}
+
+      - cmd: ipmi
+        name: Chassis power reads off after power off
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: chassis/power
+          retry: {timeout: 2m, interval: 5s}
+          expect: {eq: off}
+
+      # A board can ignore a power-on in the first seconds after a power-off.
+      - cmd: sleep
+        name: The host stays off for 10 seconds after power off
+        parameters:
+          duration: 10s
+
+      - cmd: ipmi
+        name: Chassis power on is accepted
+        transport: *local
+        parameters:
+          lan: *lan
+          set: chassis/power
+          value: "on"
+          expect: {completion: 0}
+
+      - cmd: ipmi
+        name: Chassis power reads on after power on
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: chassis/power
+          retry: {timeout: 5m, interval: 5s}
+          expect: {eq: on}
+
+      - cmd: ipmi
+        name: Chassis power cycle is accepted
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          set: chassis/power
+          value: cycle
+          expect: {completion: 0}
+
+      - cmd: ipmi
+        name: Chassis power reads on after the power cycle
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: chassis/power
+          retry: {timeout: 5m, interval: 5s}
+          expect: {eq: on}
+
+      # The ACPI power button needs a booted host OS: wait until its SSH
+      # port answers.
+      - cmd: ping
+        name: The host OS boots
+        options: {timeout: 10m, on-failure: continue}
+        parameters:
+          host: "[[attributes.Host]]"
+
+      - cmd: ipmi
+        name: Soft shutdown is accepted
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          set: chassis/power
+          value: soft
+          expect: {completion: 0}
+
+      - cmd: ipmi
+        name: Chassis power reads off after the soft shutdown
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: chassis/power
+          retry: {timeout: 10m, interval: 5s}
+          expect: {eq: off}
+
+      # A board can ignore a power-on in the first seconds after a power-off.
+      - cmd: sleep
+        name: The host stays off for 10 seconds after the soft shutdown
+        parameters:
+          duration: 10s
+
+      - cmd: ipmi
+        name: Chassis power on at the end is accepted
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          set: chassis/power
+          value: "on"
+          expect: {completion: 0}
+
+      - cmd: ipmi
+        name: Chassis power reads on at the end
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: chassis/power
+          retry: {timeout: 5m, interval: 5s}
+          expect: {eq: on}
+  - name: BMC collection on failure
+    on-failure: continue
+    run-condition: failure
+    steps:
+      - cmd: redfish
+        name: Collect a BMC dump
+        transport: *local
+        options:
+          timeout: 15m
+        parameters:
+          host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+          auth:
+            user: "[[attributes.BMCUser]]"
+            password: "[[attributes.BMCPassword]]"
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishManager]]/LogServices/Dump/Actions/LogService.CollectDiagnosticData"
+            body: { DiagnosticDataType: Manager }
+            status: [200, 202]
+            task: { wait: 10m, interval: 5s }
+
+      - cmd: shell
+        name: Upload the newest BMC dump to the firmware team
+        transport: *local
+        options:
+          timeout: 10m
+        parameters:
+          command: |
+            b=https://[[attributes.BMC]]:[[attributes.RedfishPort]]
+            e=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b[[attributes.RedfishManager]]/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
+            curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
+          expect:
+            - regex: '"uuid":"[0-9a-f-]{36}"'

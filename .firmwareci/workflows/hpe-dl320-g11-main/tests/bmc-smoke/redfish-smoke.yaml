@@ -1,0 +1,147 @@
+name: Redfish smoke
+description: >-
+  Fast checks over Redfish that a booted BMC is usable: the service root has
+  an identity, every manager is enabled and healthy, reports its firmware
+  version and has a set clock. Works on any BMC with a Redfish service.
+
+defaults:
+  local: &local
+    proto: local
+  redfish: &redfish
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+    validate: inventory
+
+stages:
+  - name: Redfish smoke
+    steps:
+      # Waits on Redfish itself: on a QEMU DUT, a TCP check of the forwarded
+      # port passes before the BMC listens.
+      - cmd: redfish
+        name: Redfish service answers
+        transport: *local
+        parameters:
+          <<: *redfish
+          inventory:
+            retry:
+              timeout: 10m
+            rules:
+              - path: /redfish/v1
+                collection: Managers
+                op: ge
+                value: "1"
+
+      - cmd: redfish
+        name: Service root UUID is not all zeros
+        transport: *local
+        options:
+          on-failure: continue
+        parameters:
+          <<: *redfish
+          inventory:
+            rules:
+              - path: /redfish/v1
+                prop: UUID
+                op: ne
+                value: "00000000-0000-0000-0000-000000000000"
+
+      # A manager reports Starting until the BMC finishes its boot, which
+      # comes after Redfish answers.
+      - cmd: redfish
+        name: Every manager is enabled
+        transport: *local
+        options:
+          on-failure: continue
+        parameters:
+          <<: *redfish
+          inventory:
+            retry:
+              timeout: 10m
+            rules:
+              - path: /redfish/v1
+                forEach: Managers
+                prop: Status/State
+                op: eq
+                value: Enabled
+
+      - cmd: redfish
+        name: Every manager is healthy
+        transport: *local
+        options:
+          on-failure: continue
+        parameters:
+          <<: *redfish
+          inventory:
+            rules:
+              - path: /redfish/v1
+                forEach: Managers
+                prop: Status/Health
+                op: eq
+                value: OK
+
+      - cmd: redfish
+        name: Every manager reports its firmware version
+        transport: *local
+        options:
+          on-failure: continue
+        parameters:
+          <<: *redfish
+          inventory:
+            rules:
+              - path: /redfish/v1
+                forEach: Managers
+                prop: FirmwareVersion
+                op: matches
+                value: '\S'
+
+      # A clock that starts at 1970 breaks TLS, sessions and log timestamps.
+      - cmd: redfish
+        name: Every manager clock is set
+        transport: *local
+        options:
+          on-failure: continue
+        parameters:
+          <<: *redfish
+          inventory:
+            rules:
+              - path: /redfish/v1
+                forEach: Managers
+                prop: DateTime
+                op: matches
+                value: '^20[2-9][0-9]-'
+  - name: BMC collection on failure
+    on-failure: continue
+    run-condition: failure
+    steps:
+      - cmd: redfish
+        name: Collect a BMC dump
+        transport: *local
+        options:
+          timeout: 15m
+        parameters:
+          <<: *redfish
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishManager]]/LogServices/Dump/Actions/LogService.CollectDiagnosticData"
+            body: { DiagnosticDataType: Manager }
+            status: [200, 202]
+            task: { wait: 10m, interval: 5s }
+
+      - cmd: shell
+        name: Upload the newest BMC dump to the firmware team
+        transport: *local
+        options:
+          timeout: 10m
+        parameters:
+          command: |
+            b=https://[[attributes.BMC]]:[[attributes.RedfishPort]]
+            e=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b[[attributes.RedfishManager]]/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
+            curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
+          expect:
+            - regex: '"uuid":"[0-9a-f-]{36}"'
