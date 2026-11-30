@@ -1,127 +1,71 @@
 name: "Smoke: D-Bus Registrations"
 description: >-
-  Verify all critical D-Bus well-known names are registered
-  on the system bus.
+  Verify that every critical D-Bus well-known name of the board is registered
+  on the system bus. The DUT attribute DBus.Names lists the names; the step
+  names each one that busctl does not list.
 
 defaults:
-  transport: &bmc_ssh
+  local: &local
+    proto: local
+  bmc: &bmc
     proto: ssh
     options:
       host: "[[attributes.BMC]]"
-      user: "root"
+      port: "[[attributes.SSHPort]]"
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
       password: "[[attributes.BMCPassword]]"
 
 stages:
   - name: D-Bus Services Registered
-    on-failure: continue
     steps:
-      - cmd: cmd
-        name: Chif on D-Bus
-        transport: *bmc_ssh
+      # The SSH transport does not retry a refused connection, so wait for
+      # the BMC on Redfish first.
+      - cmd: redfish
+        name: Redfish service answers
+        transport: *local
         parameters:
-          executable: busctl
-          args: [list, --no-pager]
-          expect:
-            - regex: "xyz\\.openbmc_project\\.Chif"
-      - cmd: cmd
-        name: Smbios.MDR_V2 on D-Bus
-        transport: *bmc_ssh
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 10m}
+            rules:
+              - {path: /redfish/v1, collection: Managers, op: ge, value: "1"}
+
+      # The sensor daemons register their names some seconds after Redfish
+      # answers.
+      - cmd: shell
+        name: Every critical D-Bus name is registered
+        transport: *bmc
+        options: {on-failure: continue}
         parameters:
-          executable: busctl
-          args: [list, --no-pager]
+          command: >-
+            l=$(busctl list --no-pager --no-legend | awk '{print $1}');
+            m=$(for n in [[attributes.DBus.Names]]; do
+            echo "$l" | grep -qF "$n" || echo "missing: $n"; done);
+            echo "${m:-none}"
           expect:
-            - regex: "xyz\\.openbmc_project\\.Smbios\\.MDR_V2"
-      - cmd: cmd
-        name: EntityManager on D-Bus
-        transport: *bmc_ssh
-        parameters:
-          executable: busctl
-          args: [list, --no-pager]
-          expect:
-            - regex: "xyz\\.openbmc_project\\.EntityManager"
-      - cmd: cmd
-        name: FanSensor on D-Bus
-        transport: *bmc_ssh
-        parameters:
-          executable: busctl
-          args: [list, --no-pager]
-          expect:
-            - regex: "xyz\\.openbmc_project\\.FanSensor"
-      - cmd: cmd
-        name: PSUSensor on D-Bus
-        transport: *bmc_ssh
-        parameters:
-          executable: busctl
-          args: [list, --no-pager]
-          expect:
-            - regex: "xyz\\.openbmc_project\\.PSUSensor"
-      - cmd: cmd
-        name: HwmonTempSensor on D-Bus
-        transport: *bmc_ssh
-        parameters:
-          executable: busctl
-          args: [list, --no-pager]
-          expect:
-            - regex: "xyz\\.openbmc_project\\.HwmonTempSensor"
-      - cmd: cmd
-        name: IntelCPUSensor on D-Bus
-        transport: *bmc_ssh
-        parameters:
-          executable: busctl
-          args: [list, --no-pager]
-          expect:
-            - regex: "xyz\\.openbmc_project\\.IntelCPUSensor"
-      - cmd: cmd
-        name: State.Host on D-Bus
-        transport: *bmc_ssh
-        parameters:
-          executable: busctl
-          args: [list, --no-pager]
-          expect:
-            - regex: "xyz\\.openbmc_project\\.State\\.Host"
-      - cmd: cmd
-        name: State.Chassis on D-Bus
-        transport: *bmc_ssh
-        parameters:
-          executable: busctl
-          args: [list, --no-pager]
-          expect:
-            - regex: "xyz\\.openbmc_project\\.State\\.Chassis"
-      - cmd: cmd
-        name: Hwmon.external on D-Bus
-        transport: *bmc_ssh
-        parameters:
-          executable: busctl
-          args: [list, --no-pager]
-          expect:
-            - regex: "xyz\\.openbmc_project\\.Hwmon\\.external"
-      - cmd: cmd
-        name: State.FanCtrl on D-Bus
-        transport: *bmc_ssh
-        parameters:
-          executable: busctl
-          args: [list, --no-pager]
-          expect:
-            - regex: "xyz\\.openbmc_project\\.State\\.FanCtrl"
+            - regex: '^none$'
+          retry: {timeout: 2m, interval: 10s}
   - name: BMC collection on failure
     on-failure: continue
     run-condition: failure
     steps:
       - cmd: redfish
         name: Collect a BMC dump
-        transport: &local
-          proto: local
+        transport: *local
         options:
           timeout: 15m
         parameters:
-          host: "[[attributes.BMC]]"
-          auth:
-            user: root
-            password: "[[attributes.BMCPassword]]"
+          <<: *admin
           validate: request
           request:
             method: POST
-            path: /redfish/v1/Managers/bmc/LogServices/Dump/Actions/LogService.CollectDiagnosticData
+            path: "[[attributes.RedfishManager]]/LogServices/Dump/Actions/LogService.CollectDiagnosticData"
             body: { DiagnosticDataType: Manager }
             status: [200, 202]
             task: { wait: 10m, interval: 5s }
@@ -133,11 +77,11 @@ stages:
           timeout: 10m
         parameters:
           command: |
-            b=https://[[attributes.BMC]]
-            e=$(curl -fsSk -u root:[[attributes.BMCPassword]] $b/redfish/v1/Managers/bmc/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
-            u=$(curl -fsSk -u root:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            b=https://[[attributes.BMC]]:[[attributes.RedfishPort]]
+            e=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b[[attributes.RedfishManager]]/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
             f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
-            curl -fsSk -u root:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
             curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
           expect:
             - regex: '"uuid":"[0-9a-f-]{36}"'

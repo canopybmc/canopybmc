@@ -12,24 +12,34 @@ defaults:
     proto: ssh
     options:
       host: "[[attributes.BMC]]"
-      user: "root"
+      port: "[[attributes.SSHPort]]"
+      user: "[[attributes.BMCUser]]"
       password: "[[attributes.BMCPassword]]"
   local: &local
     proto: local
 
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+
 stages:
   - name: Power On Host
     steps:
-      - cmd: shell
+      - cmd: redfish
         name: Power on host via Redfish
         transport: *local
         options:
           timeout: 30s
         parameters:
-          command: |
-            HTTP=$(curl -sk -u root:[[attributes.BMCPassword]] -X POST -H 'Content-Type: application/json' -d '{"ResetType":"On"}' -o /dev/null -w '%{http_code}' https://[[attributes.BMC]]/redfish/v1/Systems/system/Actions/ComputerSystem.Reset)
-            echo "Power On HTTP=$HTTP"
-            [ "$HTTP" = 200 ] || [ "$HTTP" = 204 ]
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
+            body: {ResetType: "On"}
+            status: [200, 204]
       - cmd: shell
         name: Fan supply on
         transport: *bmc_ssh

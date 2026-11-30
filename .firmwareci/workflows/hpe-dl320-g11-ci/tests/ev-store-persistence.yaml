@@ -11,11 +11,20 @@ description: >-
   Slow: it waits for a full POST.
 
 defaults:
+  local: &local
+    proto: local
   transport: &bmc_ssh
     proto: ssh
     options:
       host: "[[attributes.BMC]]"
-      user: "root"
+      port: "[[attributes.SSHPort]]"
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
       password: "[[attributes.BMCPassword]]"
 
 stages:
@@ -101,19 +110,17 @@ stages:
           expect:
             - regex: "^ok$"
 
-      - cmd: shell
+      - cmd: redfish
         name: Send Power On
-        transport: &local
-          proto: local
+        transport: *local
         parameters:
-          command: >-
-            curl -sk -u root:[[attributes.BMCPassword]]
-            -X POST -H 'Content-Type: application/json'
-            -d '{"ResetType":"On"}'
-            -o /dev/null -w '%{http_code}'
-            https://[[attributes.BMC]]/redfish/v1/Systems/system/Actions/ComputerSystem.Reset
-          expect:
-            - regex: "^(200|204)$"
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
+            body: {ResetType: "On"}
+            status: [200, 204]
 
       - cmd: shell
         name: Wait for SMBIOS transfer
@@ -150,14 +157,11 @@ stages:
         options:
           timeout: 15m
         parameters:
-          host: "[[attributes.BMC]]"
-          auth:
-            user: root
-            password: "[[attributes.BMCPassword]]"
+          <<: *admin
           validate: request
           request:
             method: POST
-            path: /redfish/v1/Managers/bmc/LogServices/Dump/Actions/LogService.CollectDiagnosticData
+            path: "[[attributes.RedfishManager]]/LogServices/Dump/Actions/LogService.CollectDiagnosticData"
             body: { DiagnosticDataType: Manager }
             status: [200, 202]
             task: { wait: 10m, interval: 5s }
@@ -169,11 +173,11 @@ stages:
           timeout: 10m
         parameters:
           command: |
-            b=https://[[attributes.BMC]]
-            e=$(curl -fsSk -u root:[[attributes.BMCPassword]] $b/redfish/v1/Managers/bmc/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
-            u=$(curl -fsSk -u root:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            b=https://[[attributes.BMC]]:[[attributes.RedfishPort]]
+            e=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b[[attributes.RedfishManager]]/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
             f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
-            curl -fsSk -u root:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
             curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
           expect:
             - regex: '"uuid":"[0-9a-f-]{36}"'

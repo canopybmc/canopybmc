@@ -12,11 +12,20 @@ description: >-
   forced off at the end.
 
 defaults:
+  local: &local
+    proto: local
   transport: &bmc_ssh
     proto: ssh
     options:
       host: "[[attributes.BMC]]"
-      user: "root"
+      port: "[[attributes.SSHPort]]"
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
       password: "[[attributes.BMCPassword]]"
 
 variables:
@@ -62,19 +71,15 @@ stages:
 
       - cmd: redfish
         name: ResetActionInfo allows Nmi
-        transport: &local
-          proto: local
+        transport: *local
         options:
           timeout: 30s
         parameters:
-          host: "[[attributes.BMC]]"
-          auth: &redfish_auth
-            user: root
-            password: "[[attributes.BMCPassword]]"
+          <<: *admin
           validate: inventory
           inventory:
             rules:
-              - path: /redfish/v1/Systems/system/ResetActionInfo
+              - path: "[[attributes.RedfishSystem]]/ResetActionInfo"
                 forEach: Parameters
                 where: { prop: Name, op: eq, value: ResetType }
                 prop: AllowableValues
@@ -89,17 +94,16 @@ stages:
         options:
           timeout: 2m
         parameters:
-          host: "[[attributes.BMC]]"
-          auth: *redfish_auth
+          <<: *admin
           validate: request
           request:
             method: POST
-            path: /redfish/v1/Systems/system/Actions/ComputerSystem.Reset
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
             body:
               ResetType: ForceOff
             status: [200, 204]
             rules:
-              - { path: /redfish/v1/Systems/system, prop: PowerState, value: "Off" }
+              - { path: "[[attributes.RedfishSystem]]", prop: PowerState, value: "Off" }
             retry: { timeout: 1m, interval: 2s }
 
       - cmd: shell
@@ -152,12 +156,11 @@ stages:
         options:
           timeout: 10s
         parameters:
-          host: "[[attributes.BMC]]"
-          auth: *redfish_auth
+          <<: *admin
           validate: inventory
           inventory:
             rules:
-              - path: /redfish/v1/Systems/system
+              - path: "[[attributes.RedfishSystem]]"
                 prop: PowerState
                 op: eq
                 value: "Off"
@@ -176,17 +179,16 @@ stages:
         options:
           timeout: 7m
         parameters:
-          host: "[[attributes.BMC]]"
-          auth: *redfish_auth
+          <<: *admin
           validate: request
           request:
             method: POST
-            path: /redfish/v1/Systems/system/Actions/ComputerSystem.Reset
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
             body:
               ResetType: "On"
             status: [200, 204]
             rules:
-              - { path: /redfish/v1/Systems/system, prop: PowerState, value: "On" }
+              - { path: "[[attributes.RedfishSystem]]", prop: PowerState, value: "On" }
             retry: { timeout: 5m, interval: 5s }
 
       - cmd: shell
@@ -237,17 +239,16 @@ stages:
         options:
           timeout: 1m
         parameters:
-          host: "[[attributes.BMC]]"
-          auth: *redfish_auth
+          <<: *admin
           validate: request
           request:
             method: POST
-            path: /redfish/v1/Systems/system/Actions/ComputerSystem.Reset
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
             body:
               ResetType: Nmi
             status: [200, 204]
             rules:
-              - { path: /redfish/v1/Systems/system, prop: PowerState, value: "On" }
+              - { path: "[[attributes.RedfishSystem]]", prop: PowerState, value: "On" }
 
       - cmd: shell
         name: nmi-out pulsed and released (systemd-journal)

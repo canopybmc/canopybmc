@@ -1,177 +1,67 @@
 name: "Smoke: Service Health"
 description: >-
-  Verify all critical OpenBMC services are running.
-  Each step checks one systemd unit via systemctl is-active.
+  Verify that every critical OpenBMC service of the board is active. The DUT
+  attribute Services.Active lists the systemd units; the step names each unit
+  that is not active.
 
 defaults:
-  transport: &bmc_ssh
+  local: &local
+    proto: local
+  bmc: &bmc
     proto: ssh
     options:
       host: "[[attributes.BMC]]"
-      user: "root"
+      port: "[[attributes.SSHPort]]"
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
       password: "[[attributes.BMCPassword]]"
 
 stages:
   - name: Critical Services Running
-    on-failure: continue
     steps:
-      - cmd: cmd
-        name: EntityManager
-        transport: *bmc_ssh
+      # The SSH transport does not retry a refused connection, so wait for
+      # the BMC on Redfish first.
+      - cmd: redfish
+        name: Redfish service answers
+        transport: *local
         parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.EntityManager.service"]
-      - cmd: cmd
-        name: CHIF Service
-        transport: *bmc_ssh
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 10m}
+            rules:
+              - {path: /redfish/v1, collection: Managers, op: ge, value: "1"}
+
+      - cmd: shell
+        name: Every critical service is active
+        transport: *bmc
+        options: {on-failure: continue}
         parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.Chif.service"]
-      - cmd: cmd
-        name: SMBIOS MDR
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "smbios-mdrv2.service"]
-      - cmd: cmd
-        name: Fan Sensor
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.fansensor.service"]
-      - cmd: cmd
-        name: PSU Sensor
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.psusensor.service"]
-      - cmd: cmd
-        name: Hwmon Temp Sensor
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.hwmontempsensor.service"]
-      - cmd: cmd
-        name: Intel CPU Sensor
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.intelcpusensor.service"]
-      - cmd: cmd
-        name: PID Fan Control
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "phosphor-pid-control.service"]
-      - cmd: cmd
-        name: Power Control
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.Chassis.Control.Power@0.service"]
-      - cmd: cmd
-        name: BMC Web (Redfish)
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "bmcweb.service"]
-      - cmd: cmd
-        name: FRU Device
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.FruDevice.service"]
-      - cmd: cmd
-        name: LED Group Manager
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.LED.GroupManager.service"]
-      - cmd: cmd
-        name: GPIO Presence
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.gpiopresence.service"]
-      - cmd: cmd
-        name: Log Manager
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.Logging.service"]
-      - cmd: cmd
-        name: Dump Manager
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.Dump.Manager.service"]
-      - cmd: cmd
-        name: Network Manager
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.Network.service"]
-      - cmd: cmd
-        name: User Manager
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.User.Manager.service"]
-      - cmd: cmd
-        name: IPMI Host
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "phosphor-ipmi-host.service"]
-      - cmd: cmd
-        name: Software Manager
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.Software.Manager.service"]
-      - cmd: cmd
-        name: BMC State Manager
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.State.BMC.service"]
-      - cmd: cmd
-        name: Telemetry
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.Telemetry.service"]
-      - cmd: cmd
-        name: ADC Sensor
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.adcsensor.service"]
-      - cmd: cmd
-        name: Console VUART
-        transport: *bmc_ssh
-        parameters:
-          executable: systemctl
-          args: ["is-active", "obmc-console@ttyVUART0.service"]
+          command: >-
+            r=$(for u in [[attributes.Services.Active]]; do
+            s=$(systemctl is-active "$u"); [ "$s" = active ] || echo "$u: $s";
+            done); echo "${r:-none}"
+          expect:
+            - regex: '^none$'
   - name: BMC collection on failure
     on-failure: continue
     run-condition: failure
     steps:
       - cmd: redfish
         name: Collect a BMC dump
-        transport: &local
-          proto: local
+        transport: *local
         options:
           timeout: 15m
         parameters:
-          host: "[[attributes.BMC]]"
-          auth:
-            user: root
-            password: "[[attributes.BMCPassword]]"
+          <<: *admin
           validate: request
           request:
             method: POST
-            path: /redfish/v1/Managers/bmc/LogServices/Dump/Actions/LogService.CollectDiagnosticData
+            path: "[[attributes.RedfishManager]]/LogServices/Dump/Actions/LogService.CollectDiagnosticData"
             body: { DiagnosticDataType: Manager }
             status: [200, 202]
             task: { wait: 10m, interval: 5s }
@@ -183,11 +73,11 @@ stages:
           timeout: 10m
         parameters:
           command: |
-            b=https://[[attributes.BMC]]
-            e=$(curl -fsSk -u root:[[attributes.BMCPassword]] $b/redfish/v1/Managers/bmc/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
-            u=$(curl -fsSk -u root:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            b=https://[[attributes.BMC]]:[[attributes.RedfishPort]]
+            e=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b[[attributes.RedfishManager]]/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
             f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
-            curl -fsSk -u root:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
             curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
           expect:
             - regex: '"uuid":"[0-9a-f-]{36}"'
