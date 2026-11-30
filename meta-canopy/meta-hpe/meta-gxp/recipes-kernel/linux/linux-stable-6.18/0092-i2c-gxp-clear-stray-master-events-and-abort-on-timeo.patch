@@ -1,0 +1,60 @@
+From 6b64413165d0e7fa5252f50e0daf4788639b51bc Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Mon, 30 Nov 2026 18:00:00 +0100
+Subject: [PATCH] i2c: gxp: clear stray master events and abort on timeout
+
+An event that arrives while the driver is not in an address or data
+phase (idle, after a NACK or an error, or after the final stop) is
+never cleared. The engines share one interrupt line, so the line stays
+asserted and the kernel loops in the interrupt handler.
+
+When a transfer times out, the engine is left running and a late event
+still writes to the message buffers that were handed back to the
+caller.
+
+Clear the master event in all other states, and abort the transfer on
+a timeout by sending a stop and waiting for a running handler.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ drivers/i2c/busses/i2c-gxp.c | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/i2c/busses/i2c-gxp.c b/drivers/i2c/busses/i2c-gxp.c
+index a96e06827c2f..c291551e14ba 100644
+--- a/drivers/i2c/busses/i2c-gxp.c
++++ b/drivers/i2c/busses/i2c-gxp.c
+@@ -127,8 +127,16 @@ static int gxp_i2c_master_xfer(struct i2c_adapter *adapter,
+ 	time_left = wait_for_completion_timeout(&drvdata->completion,
+ 						adapter->timeout);
+ 	ret = num - drvdata->msgs_remaining;
+-	if (time_left == 0)
++	if (time_left == 0) {
++		/*
++		 * Abort the transfer, so that a late event does not touch
++		 * the message buffers after they have been handed back.
++		 */
++		drvdata->state = GXP_I2C_IDLE;
++		writeb(MASTER_EVT_CLR | STOP_CMD, drvdata->base + GXP_I2CMCMD);
++		synchronize_irq(drvdata->irq);
+ 		return -ETIMEDOUT;
++	}
+ 
+ 	if (drvdata->state == GXP_I2C_ADDR_NACK)
+ 		return -ENXIO;
+@@ -502,6 +510,11 @@ static irqreturn_t gxp_i2c_irq_handler(int irq, void *_drvdata)
+ 	case GXP_I2C_WDATA_PHASE:
+ 		gxp_i2c_chk_data_ack(drvdata);
+ 		break;
++
++	default:
++		/* Event without a transfer in flight, so clear it */
++		writeb(MASTER_EVT_CLR, drvdata->base + GXP_I2CMCMD);
++		break;
+ 	}
+ 
+ 	return IRQ_HANDLED;
+-- 
+2.56.0
+
