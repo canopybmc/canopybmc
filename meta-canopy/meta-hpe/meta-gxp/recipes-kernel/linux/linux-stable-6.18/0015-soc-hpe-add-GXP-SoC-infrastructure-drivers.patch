@@ -13,6 +13,7 @@ Co-developed-by: Gilbert Chen <gilbert.chen@hpe.com>
 Signed-off-by: Gilbert Chen <gilbert.chen@hpe.com>
 Signed-off-by: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
 Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
 ---
  drivers/soc/Kconfig              |   1 +
  drivers/soc/Makefile             |   1 +
@@ -22,9 +23,9 @@ Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
  drivers/soc/hpe/gxp-fn2.c        | 279 ++++++++++++
  drivers/soc/hpe/gxp-soclib.c     |  37 ++
  drivers/soc/hpe/gxp-soclib.h     |  14 +
- drivers/soc/hpe/gxp-xreg.c       | 747 +++++++++++++++++++++++++++++++
+ drivers/soc/hpe/gxp-xreg.c       | 752 +++++++++++++++++++++++++++++++
  include/linux/soc/hpe/gxp-regs.h | 208 +++++++++
- 10 files changed, 1623 insertions(+)
+ 10 files changed, 1628 insertions(+)
  create mode 100644 drivers/soc/hpe/Kconfig
  create mode 100644 drivers/soc/hpe/Makefile
  create mode 100644 drivers/soc/hpe/gxp-csm.c
@@ -765,7 +766,7 @@ new file mode 100644
 index 000000000000..709a56222bff
 --- /dev/null
 +++ b/drivers/soc/hpe/gxp-xreg.c
-@@ -0,0 +1,747 @@
+@@ -0,0 +1,752 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * HPE GXP XREG (Extended Register Block) driver
@@ -1289,14 +1290,19 @@ index 000000000000..709a56222bff
 +{
 +	struct gpio_chip *chip = irq_data_get_irq_chip_data(d);
 +	struct gxp_xreg_drvdata *drvdata = gpiochip_get_data(chip);
++	irq_hw_number_t hwirq = irqd_to_hwirq(d);
 +	unsigned int val, tmp;
 +
 +	/* Update GRP5 mask */
-+	val = readl(drvdata->base + XREG_INT_GRP5_BASE);
-+	tmp = val & ~(BIT(8) | BIT(10));
-+	if (!set)
-+		tmp |= BIT(8) | BIT(10);
-+	writel(tmp, drvdata->base + XREG_INT_GRP5_BASE);
++	if (hwirq >= PWR_BTN_INT && hwirq <= SLP_INT) {
++		unsigned int mask = BIT(8 + hwirq - PWR_BTN_INT);
++
++		val = readl(drvdata->base + XREG_INT_GRP5_BASE);
++		tmp = val & ~mask;
++		if (!set)
++			tmp |= mask;
++		writel(tmp, drvdata->base + XREG_INT_GRP5_BASE);
++	}
 +
 +	/* Clear interrupt flags */
 +	val = readl(drvdata->base + XREG_INT_GRP5_BASE);
