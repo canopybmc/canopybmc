@@ -13,12 +13,13 @@
 namespace chif
 {
 
+// Keep the order!
 enum class AddrOrigin : uint8_t
 {
-    stat = 0,
-    dhcp = 1,
-    slaac = 2,
-    linkLocal = 3,
+    linkLocal,
+    slaac,
+    dhcp,
+    stat,
 };
 
 struct Ipv6Entry

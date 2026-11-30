@@ -8,6 +8,7 @@
 #include <bit>
 #include <iterator>
 #include <string>
+#include <vector>
 
 namespace chif
 {
@@ -18,6 +19,36 @@ namespace
 NetworkConfig query(sdbusplus::bus_t* bus, const std::string& iface)
 {
     return bus ? queryNetworkConfig(*bus, iface) : NetworkConfig{};
+}
+
+uint8_t v6Source(AddrOrigin o)
+{
+    switch (o)
+    {
+        case AddrOrigin::linkLocal:
+        case AddrOrigin::slaac:
+            return v6SrcSlaac;
+        case AddrOrigin::dhcp:
+            return v6SrcDhcpv6;
+        default:
+            return v6SrcStatic;
+    }
+}
+
+// Selects which BMC address(es) the host displays, based on which address
+// families are enabled and whether an IPv4 address is assigned.
+uint8_t postDisplayConfig(const NetworkConfig& net)
+{
+    if (!net.present)
+    {
+        return postDispDisabled;
+    }
+    const bool v4 = net.haveV4 && net.v4addr != 0;
+    if (net.v6addrs.empty())
+    {
+        return v4 ? postDispIpv4 : postDispHidden;
+    }
+    return v4 ? postDispBoth : postDispIpv6;
 }
 
 } // namespace
@@ -132,24 +163,34 @@ int SmifService::handleIPv6Config(const ChifPktHeader& hdr,
         msg.dhcpv6options |= dhcpv6Stateless;
     }
 
-    for (size_t i = 0; i < net.v6addrs.size() && i < std::size(msg.address);
-         ++i)
+    // Only address[0] is shown, so put the link-local address first.
+    std::vector<Ipv6Entry> addrs = net.v6addrs;
+    std::ranges::stable_sort(addrs, {}, &Ipv6Entry::origin);
+
+    for (size_t i = 0; i < addrs.size() && i < std::size(msg.address); ++i)
     {
-        const auto& e = net.v6addrs[i];
+        const auto& e = addrs[i];
         std::ranges::copy(e.addr, msg.address[i].addr);
         msg.address[i].prefix = e.prefix;
-        msg.address[i].source = static_cast<uint8_t>(e.origin);
+        msg.address[i].source = v6Source(e.origin);
+        msg.address[i].state = v6StatePreferred;
     }
 
     for (size_t i = 0; i < net.v6dns.size() && i < std::size(msg.dns); ++i)
     {
         std::ranges::copy(net.v6dns[i], msg.dns[i].addr);
+        msg.dns[i].prefix = v6HostPrefix;
+        msg.dns[i].state = v6StateNone;
     }
 
     if (net.haveV6Gateway)
     {
         std::ranges::copy(net.v6gateway, msg.gateway.addr);
+        msg.gateway.prefix = v6HostPrefix;
+        msg.gateway.state = v6StateNone;
     }
+
+    msg.post_disp_cfg = postDisplayConfig(net);
 
     return emitResponse(hdr, response, msg);
 }
