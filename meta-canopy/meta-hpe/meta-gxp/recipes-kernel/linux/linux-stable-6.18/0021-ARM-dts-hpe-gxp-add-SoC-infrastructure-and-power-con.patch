@@ -4,7 +4,7 @@ Date: Sun, 8 Feb 2026 22:21:32 +0100
 Subject: [PATCH] ARM: dts: hpe-gxp: add SoC infrastructure and power control
 
 Add CSM, XREG (150 GPIO names), FN2 (5 GPIO names), GPIO (300
-lines), eSPI, and power-ctrl (3 GPIO names) nodes. Add five LED
+lines), eSPI, and power-ctrl (4 GPIO names) nodes. Add five LED
 definitions and update the fan controller node to use syscon
 phandles instead of direct register regions.
 
@@ -14,15 +14,16 @@ Signed-off-by: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
 Co-developed-by: Christian Walter <christian.walter@9elements.com>
 Signed-off-by: Christian Walter <christian.walter@9elements.com>
 Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
 ---
- arch/arm/boot/dts/hpe/hpe-gxp.dts | 170 +++++++++++++++++++++++++++++-
- 1 file changed, 166 insertions(+), 4 deletions(-)
+ arch/arm/boot/dts/hpe/hpe-gxp.dts | 171 +++++++++++++++++++++++++++++-
+ 1 file changed, 167 insertions(+), 4 deletions(-)
 
 diff --git a/arch/arm/boot/dts/hpe/hpe-gxp.dts b/arch/arm/boot/dts/hpe/hpe-gxp.dts
 index d1cdb46f8489..40f2e8432f9f 100644
 --- a/arch/arm/boot/dts/hpe/hpe-gxp.dts
 +++ b/arch/arm/boot/dts/hpe/hpe-gxp.dts
-@@ -99,6 +99,169 @@ vic1: interrupt-controller@80f00000 {
+@@ -99,6 +99,170 @@ vic1: interrupt-controller@80f00000 {
  			#interrupt-cells = <1>;
  		};
  
@@ -155,7 +156,8 @@ index d1cdb46f8489..40f2e8432f9f 100644
 +			pgood-gpios = <&fn2 1 0>;
 +			gpio-controller;
 +			#gpio-cells = <2>;
-+			gpio-line-names = "power-ctrl-out", "power-ctrl-good", "reset-out";
++			gpio-line-names = "power-ctrl-out", "power-ctrl-good", "reset-out",
++					  "nmi-out";
 +		};
 +
 +		leds {
@@ -192,7 +194,7 @@ index d1cdb46f8489..40f2e8432f9f 100644
  		uarta: serial@c00000e0 {
  			compatible = "ns16550a";
  			reg = <0xc00000e0 0x8>;
-@@ -351,10 +514,9 @@ umac1: ethernet@c0005000 {
+@@ -351,10 +515,9 @@ umac1: ethernet@c0005000 {
  
  		fanctrl: fan-controller@c1000c00 {
  			compatible = "hpe,gxp-fan-ctrl";

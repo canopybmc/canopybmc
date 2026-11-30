@@ -4,17 +4,17 @@ Date: Sun, 8 Feb 2026 22:20:57 +0100
 Subject: [PATCH] dt-bindings: soc: hpe: add GXP host power controller binding
 
 Add YAML binding for the host power controller that wraps FN2
-GPIO lines with CPLD boot sequence management. Exposes three
-virtual GPIO lines: power-ctrl-out, power-ctrl-good, and
-reset-out.
+GPIO lines with CPLD boot sequence management. Exposes four
+virtual GPIO lines: power-ctrl-out, power-ctrl-good, reset-out and
+nmi-out.
 
 Upstream-Status: Pending
 
 Signed-off-by: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
 Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
 ---
- .../bindings/soc/hpe/hpe,gxp-power-ctrl.yaml  | 94 +++++++++++++++++++
- 1 file changed, 94 insertions(+)
+ .../bindings/soc/hpe/hpe,gxp-power-ctrl.yaml  | 98 +++++++++++++++++++
+ 1 file changed, 98 insertions(+)
  create mode 100644 Documentation/devicetree/bindings/soc/hpe/hpe,gxp-power-ctrl.yaml
 
 diff --git a/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-power-ctrl.yaml b/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-power-ctrl.yaml
@@ -22,7 +22,7 @@ new file mode 100644
 index 000000000000..07137edff254
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-power-ctrl.yaml
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,98 @@
 +# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 +%YAML 1.2
 +---
@@ -49,6 +49,8 @@ index 000000000000..07137edff254
 +  - Line 2 (reset-out): Output, warm reset control. Assert holds the
 +    boot gate and cycles SoC release; deassert runs the full
 +    prepare-boot sequence to release the host.
++  - Line 3 (nmi-out): Output, NMI to the host (CSM 0x6e bit 2). Assert
++    raises the NMI, deassert releases it.
 +
 +  This driver is designed for integration with x86-power-control,
 +  which manages the power button pulse timing and state machine.
@@ -91,6 +93,7 @@ index 000000000000..07137edff254
 +      - const: power-ctrl-out
 +      - const: power-ctrl-good
 +      - const: reset-out
++      - const: nmi-out
 +
 +required:
 +  - compatible
@@ -115,5 +118,6 @@ index 000000000000..07137edff254
 +        pgood-gpios = <&fn2 1 GPIO_ACTIVE_HIGH>;
 +        gpio-controller;
 +        #gpio-cells = <2>;
-+        gpio-line-names = "power-ctrl-out", "power-ctrl-good", "reset-out";
++        gpio-line-names = "power-ctrl-out", "power-ctrl-good", "reset-out",
++                          "nmi-out";
 +    };

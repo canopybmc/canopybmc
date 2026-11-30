@@ -7,8 +7,8 @@ Add a virtual GPIO controller wrapping FN2 VPBTN/PGOOD with
 CPLD-mediated host boot sequence management. Uses direct MMIO
 for byte-offset XREG registers, provides IRQ chip for PGOOD
 event forwarding, and implements platform-aware eSPI OOB reset.
-Exposes three GPIO lines: power-ctrl-out, power-ctrl-good, and
-reset-out.
+Exposes four GPIO lines: power-ctrl-out, power-ctrl-good,
+reset-out and nmi-out.
 
 Upstream-Status: Pending
 
@@ -19,8 +19,8 @@ Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
 ---
  drivers/soc/hpe/Kconfig          |  16 +
  drivers/soc/hpe/Makefile         |   1 +
- drivers/soc/hpe/gxp-power-ctrl.c | 516 +++++++++++++++++++++++++++++++
- 3 files changed, 533 insertions(+)
+ drivers/soc/hpe/gxp-power-ctrl.c | 533 +++++++++++++++++++++++++++++++
+ 3 files changed, 550 insertions(+)
  create mode 100644 drivers/soc/hpe/gxp-power-ctrl.c
 
 diff --git a/drivers/soc/hpe/Kconfig b/drivers/soc/hpe/Kconfig
@@ -62,7 +62,7 @@ new file mode 100644
 index 000000000000..fabe671e1f57
 --- /dev/null
 +++ b/drivers/soc/hpe/gxp-power-ctrl.c
-@@ -0,0 +1,516 @@
+@@ -0,0 +1,533 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * HPE GXP host power controller driver
@@ -78,6 +78,7 @@ index 000000000000..fabe671e1f57
 + *   Line 0: power-button (output) - wraps FN2 VPBTN
 + *   Line 1: power-good (input) - wraps FN2 PGOOD
 + *   Line 2: reset-out (output) - warm reset via CSM SW_RESET
++ *   Line 3: nmi-out (output) - host NMI
 + *
 + * On power-button assertion (when PGOOD is low, i.e. power-on):
 + *   1. Set flash_select to 0x5D (UEFI EV store via SPI ctrl1)
@@ -110,6 +111,7 @@ index 000000000000..fabe671e1f57
 + *   asrstat:         CSM offset 0x5C (direct writeb, SW_RESET)
 + *   asrestat:        CSM offset 0x5D (direct writeb, SW_RESET)
 + *   shutdown_reason: CSM offset 0x74 (direct writeb)
++ *   host_nmi:        CSM offset 0x6E (direct readb/writeb, bit 2)
 + *   espi_oob_ctrl:   eSPI offset 0x1040 (Intel/AMD only, via regmap)
 + */
 +
@@ -130,7 +132,8 @@ index 000000000000..fabe671e1f57
 +#define POWER_CTRL_POWER_BUTTON	0
 +#define POWER_CTRL_POWER_GOOD	1
 +#define POWER_CTRL_RESET_OUT	2
-+#define POWER_CTRL_NUM_GPIOS	3
++#define POWER_CTRL_NMI_OUT	3
++#define POWER_CTRL_NUM_GPIOS	4
 +
 +struct gxp_power_ctrl {
 +	struct gpio_chip gc;
@@ -265,6 +268,9 @@ index 000000000000..fabe671e1f57
 +		return 0; /* write-only */
 +	case POWER_CTRL_POWER_GOOD:
 +		return gpiod_get_value(pctrl->pgood_gpio);
++	case POWER_CTRL_NMI_OUT:
++		return !!(readb(pctrl->csm_base + CSM_HOST_NMI) &
++			  CSM_HOST_NMI_ASSERT);
 +	default:
 +		return 0;
 +	}
@@ -274,6 +280,7 @@ index 000000000000..fabe671e1f57
 +			      int value)
 +{
 +	struct gxp_power_ctrl *pctrl = gpiochip_get_data(gc);
++	u8 val;
 +
 +	switch (offset) {
 +	case POWER_CTRL_POWER_BUTTON:
@@ -311,6 +318,14 @@ index 000000000000..fabe671e1f57
 +			writeb(0x00, pctrl->csm_base + CSM_ASRESTAT);
 +		}
 +		break;
++	case POWER_CTRL_NMI_OUT:
++		val = readb(pctrl->csm_base + CSM_HOST_NMI);
++		if (value)
++			val |= CSM_HOST_NMI_ASSERT;
++		else
++			val &= ~CSM_HOST_NMI_ASSERT;
++		writeb(val, pctrl->csm_base + CSM_HOST_NMI);
++		break;
 +	default:
 +		break;
 +	}
@@ -324,6 +339,7 @@ index 000000000000..fabe671e1f57
 +	switch (offset) {
 +	case POWER_CTRL_POWER_BUTTON:
 +	case POWER_CTRL_RESET_OUT:
++	case POWER_CTRL_NMI_OUT:
 +		return GPIO_LINE_DIRECTION_OUT;
 +	case POWER_CTRL_POWER_GOOD:
 +		return GPIO_LINE_DIRECTION_IN;
@@ -344,7 +360,8 @@ index 000000000000..fabe671e1f57
 +					   unsigned int offset, int value)
 +{
 +	if (offset == POWER_CTRL_POWER_BUTTON ||
-+	    offset == POWER_CTRL_RESET_OUT) {
++	    offset == POWER_CTRL_RESET_OUT ||
++	    offset == POWER_CTRL_NMI_OUT) {
 +		gxp_power_ctrl_set(gc, offset, value);
 +		return 0;
 +	}

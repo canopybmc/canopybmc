@@ -24,8 +24,8 @@ Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
  drivers/soc/hpe/gxp-soclib.c     |  37 ++
  drivers/soc/hpe/gxp-soclib.h     |  14 +
  drivers/soc/hpe/gxp-xreg.c       | 800 +++++++++++++++++++++++++++++++
- include/linux/soc/hpe/gxp-regs.h | 214 +++++++++
- 10 files changed, 1682 insertions(+)
+ include/linux/soc/hpe/gxp-regs.h | 218 +++++++++
+ 10 files changed, 1686 insertions(+)
  create mode 100644 drivers/soc/hpe/Kconfig
  create mode 100644 drivers/soc/hpe/Makefile
  create mode 100644 drivers/soc/hpe/gxp-csm.c
@@ -1572,7 +1572,7 @@ new file mode 100644
 index 000000000000..61ac3adc2605
 --- /dev/null
 +++ b/include/linux/soc/hpe/gxp-regs.h
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,218 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * HPE GXP SoC Register Definitions
@@ -1749,6 +1749,10 @@ index 000000000000..61ac3adc2605
 +#define CSM_ASRSTAT		0x5c	/* Reset status */
 +#define CSM_ASRESTAT		0x5d	/* Extended reset status */
 +#define CSM_ASRESTAT_SW_RESET	BIT(7)	/* Software reset bit */
++
++/* Host NMI */
++#define CSM_HOST_NMI		0x6e
++#define CSM_HOST_NMI_ASSERT	BIT(2)
 +
 +/*
 + * FN2 (Function 2 - Embedded Management Processor Support) at 0x80200000
