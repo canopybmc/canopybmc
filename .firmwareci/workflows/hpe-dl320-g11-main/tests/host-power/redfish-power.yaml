@@ -1,0 +1,256 @@
+name: Redfish host power control
+description: >-
+  The host's power follows the Redfish reset actions: the system offers the
+  standard reset types, and ForceOff, On, ForceRestart, PowerCycle and
+  GracefulShutdown each lead to the power state they promise. Before the
+  GracefulShutdown, the host OS at the DUT attribute Host answers on its SSH
+  port. The host is on at the end.
+
+defaults:
+  local: &local
+    proto: local
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+
+stages:
+  - name: Redfish host power control
+    steps:
+      # Waits on Redfish itself: an open port does not mean that the BMC is up.
+      - cmd: redfish
+        name: Redfish service answers
+        transport: *local
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 10m}
+            rules:
+              - {path: /redfish/v1, collection: Managers, op: ge, value: "1"}
+
+      - cmd: redfish
+        name: The host is powered on first
+        transport: *local
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
+            body: {ResetType: "On"}
+            status: [200, 202, 204, 409]
+
+      - cmd: redfish
+        name: The host reports power on
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 5m, interval: 5s}
+            rules:
+              - {path: "[[attributes.RedfishSystem]]", prop: PowerState, op: eq, value: "On"}
+
+      - cmd: redfish
+        name: Redfish ForceOff is accepted
+        transport: *local
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
+            body: {ResetType: ForceOff}
+            status: [200, 202, 204]
+
+      - cmd: redfish
+        name: The host reports power off after ForceOff
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 2m, interval: 5s}
+            rules:
+              - {path: "[[attributes.RedfishSystem]]", prop: PowerState, op: eq, value: "Off"}
+
+      # A board can ignore a power-on in the first seconds after a power-off.
+      - cmd: sleep
+        name: The host stays off for 10 seconds after ForceOff
+        parameters:
+          duration: 10s
+
+      - cmd: redfish
+        name: Redfish On is accepted
+        transport: *local
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
+            body: {ResetType: "On"}
+            status: [200, 202, 204]
+
+      - cmd: redfish
+        name: The host reports power on after On
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 5m, interval: 5s}
+            rules:
+              - {path: "[[attributes.RedfishSystem]]", prop: PowerState, op: eq, value: "On"}
+
+      - cmd: redfish
+        name: Redfish ForceRestart is accepted
+        transport: *local
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
+            body: {ResetType: ForceRestart}
+            status: [200, 202, 204]
+
+      - cmd: redfish
+        name: The host reports power on after ForceRestart
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 5m, interval: 5s}
+            rules:
+              - {path: "[[attributes.RedfishSystem]]", prop: PowerState, op: eq, value: "On"}
+
+      - cmd: redfish
+        name: Redfish PowerCycle is accepted
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
+            body: {ResetType: PowerCycle}
+            status: [200, 202, 204]
+
+      - cmd: redfish
+        name: The host reports power on after PowerCycle
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 5m, interval: 5s}
+            rules:
+              - {path: "[[attributes.RedfishSystem]]", prop: PowerState, op: eq, value: "On"}
+
+      # The ACPI power button needs a booted host OS: wait until its SSH
+      # port answers.
+      - cmd: ping
+        name: The host OS boots
+        options: {timeout: 10m, on-failure: continue}
+        parameters:
+          host: "[[attributes.Host]]"
+
+      - cmd: redfish
+        name: Redfish GracefulShutdown is accepted
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
+            body: {ResetType: GracefulShutdown}
+            status: [200, 202, 204]
+
+      - cmd: redfish
+        name: The host reports power off after GracefulShutdown
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 10m, interval: 5s}
+            rules:
+              - {path: "[[attributes.RedfishSystem]]", prop: PowerState, op: eq, value: "Off"}
+
+      # A board can ignore a power-on in the first seconds after a power-off.
+      - cmd: sleep
+        name: The host stays off for 10 seconds after the shutdown
+        parameters:
+          duration: 10s
+
+      - cmd: redfish
+        name: The host is powered on again
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
+            body: {ResetType: "On"}
+            status: [200, 202, 204]
+
+      - cmd: redfish
+        name: The host reports power on at the end
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 5m, interval: 5s}
+            rules:
+              - {path: "[[attributes.RedfishSystem]]", prop: PowerState, op: eq, value: "On"}
+  - name: BMC collection on failure
+    on-failure: continue
+    run-condition: failure
+    steps:
+      - cmd: redfish
+        name: Collect a BMC dump
+        transport: *local
+        options:
+          timeout: 15m
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishManager]]/LogServices/Dump/Actions/LogService.CollectDiagnosticData"
+            body: { DiagnosticDataType: Manager }
+            status: [200, 202]
+            task: { wait: 10m, interval: 5s }
+
+      - cmd: shell
+        name: Upload the newest BMC dump to the firmware team
+        transport: *local
+        options:
+          timeout: 10m
+        parameters:
+          command: |
+            b=https://[[attributes.BMC]]:[[attributes.RedfishPort]]
+            e=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b[[attributes.RedfishManager]]/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
+            curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
+          expect:
+            - regex: '"uuid":"[0-9a-f-]{36}"'

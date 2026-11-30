@@ -1,0 +1,161 @@
+name: Redfish chassis inventory
+description: >-
+  The chassis inventory over Redfish is complete and healthy: every chassis is
+  served, every one that reports its health is healthy, and the board's
+  chassis reports a defined type and its manufacturer, model, serial and part
+  number.
+
+defaults:
+  local: &local
+    proto: local
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+    validate: inventory
+
+stages:
+  - name: Redfish chassis inventory
+    steps:
+      # Waits on Redfish itself: an open port does not mean that the BMC is up.
+      - cmd: redfish
+        name: Redfish service answers
+        transport: *local
+        parameters:
+          <<: *admin
+          inventory:
+            retry: {timeout: 10m}
+            rules:
+              - {path: /redfish/v1, collection: Managers, op: ge, value: "1"}
+
+      # The BMC can add the board chassis some seconds after Redfish answers.
+      - cmd: redfish
+        name: The board chassis is served
+        transport: *local
+        parameters:
+          <<: *admin
+          inventory:
+            retry: {timeout: 5m, interval: 10s}
+            rules:
+              - {path: "[[attributes.RedfishChassis]]", prop: Id, op: exists}
+
+      - cmd: redfish
+        name: Every chassis is served
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          inventory:
+            rules:
+              - {path: /redfish/v1, forEach: Chassis, prop: Id, op: exists}
+
+      # Status/Health is optional, and bmcweb leaves it out on a chassis.
+      - cmd: redfish
+        name: Every chassis that reports its health is healthy
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          inventory:
+            rules:
+              - path: /redfish/v1
+                forEach: Chassis
+                where: {prop: Status/Health, op: exists}
+                prop: Status/Health
+                op: eq
+                value: OK
+
+      - cmd: redfish
+        name: The board chassis has a defined type
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          inventory:
+            rules:
+              - {path: "[[attributes.RedfishChassis]]", prop: ChassisType, op: matches, value: '^[A-Z][A-Za-z]+$'}
+
+      - cmd: redfish
+        name: The board chassis reports its manufacturer
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          inventory:
+            rules:
+              - {path: "[[attributes.RedfishChassis]]", prop: Manufacturer, op: matches, value: '\S'}
+
+      - cmd: redfish
+        name: The board chassis reports its model
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          inventory:
+            rules:
+              - {path: "[[attributes.RedfishChassis]]", prop: Model, op: matches, value: '\S'}
+
+      - cmd: redfish
+        name: The board chassis reports its serial number
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          inventory:
+            rules:
+              - {path: "[[attributes.RedfishChassis]]", prop: SerialNumber, op: matches, value: '\S'}
+
+      - cmd: redfish
+        name: The board chassis reports its part number
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          inventory:
+            rules:
+              - {path: "[[attributes.RedfishChassis]]", prop: PartNumber, op: matches, value: '\S'}
+
+      - cmd: redfish
+        name: The board chassis links to its sensors
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          inventory:
+            rules:
+              - {path: "[[attributes.RedfishChassis]]", prop: "Sensors/@odata.id", op: exists}
+  - name: BMC collection on failure
+    on-failure: continue
+    run-condition: failure
+    steps:
+      - cmd: redfish
+        name: Collect a BMC dump
+        transport: *local
+        options:
+          timeout: 15m
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishManager]]/LogServices/Dump/Actions/LogService.CollectDiagnosticData"
+            body: { DiagnosticDataType: Manager }
+            status: [200, 202]
+            task: { wait: 10m, interval: 5s }
+
+      - cmd: shell
+        name: Upload the newest BMC dump to the firmware team
+        transport: *local
+        options:
+          timeout: 10m
+        parameters:
+          command: |
+            b=https://[[attributes.BMC]]:[[attributes.RedfishPort]]
+            e=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b[[attributes.RedfishManager]]/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
+            curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
+          expect:
+            - regex: '"uuid":"[0-9a-f-]{36}"'

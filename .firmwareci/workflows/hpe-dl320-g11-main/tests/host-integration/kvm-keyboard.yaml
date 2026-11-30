@@ -1,0 +1,110 @@
+name: KVM keyboard
+description: >-
+  The KVM carries the keyboard to the host: text typed over the KVM appears
+  on the host screen, and Ctrl-U erases it again. The host must show a text
+  console or a login prompt that echoes typed text.
+
+defaults:
+  local: &local
+    proto: local
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+
+stages:
+  - name: KVM keyboard
+    steps:
+      # Waits on Redfish itself: an open port does not mean that the BMC is up.
+      - cmd: redfish
+        name: Redfish service answers
+        transport: *local
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 10m}
+            rules:
+              - {path: /redfish/v1, collection: Managers, op: ge, value: "1"}
+
+      - cmd: redfish
+        name: The host is powered on
+        transport: *local
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
+            body: {ResetType: "On"}
+            status: [200, 202, 204, 409]
+
+      - cmd: ping
+        name: The host OS answers on SSH
+        options: {timeout: 15m}
+        parameters:
+          host: "[[attributes.Host]]"
+          port: 22
+
+      # Lets the host finish printing boot messages, so only the typed text changes the screen.
+      - cmd: sleep
+        name: The host console settles
+        parameters:
+          duration: 1m
+
+      - cmd: vnc
+        name: Text typed over the KVM appears on the host screen
+        options: {on-failure: continue}
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: {user: "[[attributes.BMCUser]]", password: "[[attributes.BMCPassword]]"}
+          insecure: true
+          keys: [{text: "########################################"}]
+          wait: 3s
+          expect: {delta: {ge: 0.03}}
+
+      - cmd: vnc
+        name: Ctrl-U over the KVM erases the typed text
+        options: {on-failure: continue}
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: {user: "[[attributes.BMCUser]]", password: "[[attributes.BMCPassword]]"}
+          insecure: true
+          keys: [ctrl-u]
+          wait: 3s
+          expect: {delta: {le: -0.03}}
+  - name: BMC collection on failure
+    on-failure: continue
+    run-condition: failure
+    steps:
+      - cmd: redfish
+        name: Collect a BMC dump
+        transport: *local
+        options:
+          timeout: 15m
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishManager]]/LogServices/Dump/Actions/LogService.CollectDiagnosticData"
+            body: { DiagnosticDataType: Manager }
+            status: [200, 202]
+            task: { wait: 10m, interval: 5s }
+
+      - cmd: shell
+        name: Upload the newest BMC dump to the firmware team
+        transport: *local
+        options:
+          timeout: 10m
+        parameters:
+          command: |
+            b=https://[[attributes.BMC]]:[[attributes.RedfishPort]]
+            e=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b[[attributes.RedfishManager]]/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
+            curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
+          expect:
+            - regex: '"uuid":"[0-9a-f-]{36}"'
