@@ -12,8 +12,8 @@ Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
 ---
  drivers/char/ipmi/Kconfig       |  12 ++
  drivers/char/ipmi/Makefile      |   1 +
- drivers/char/ipmi/kcs_bmc_gxp.c | 230 ++++++++++++++++++++++++++++++++
- 3 files changed, 243 insertions(+)
+ drivers/char/ipmi/kcs_bmc_gxp.c | 242 ++++++++++++++++++++++++++++++++
+ 3 files changed, 255 insertions(+)
  create mode 100644 drivers/char/ipmi/kcs_bmc_gxp.c
 
 diff --git a/drivers/char/ipmi/Kconfig b/drivers/char/ipmi/Kconfig
@@ -53,7 +53,7 @@ new file mode 100644
 index 000000000000..a81a73c0e501
 --- /dev/null
 +++ b/drivers/char/ipmi/kcs_bmc_gxp.c
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,242 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/* Copyright (C) 2019 Hewlett-Packard Development Company, L.P.
 + *
@@ -97,6 +97,8 @@ index 000000000000..a81a73c0e501
 +	struct kcs_bmc_device kcs_bmc;
 +	void __iomem *kcsRegMap;
 +	struct regmap *kcsCfgMap;
++	int irq;
++	bool irq_enabled;
 +};
 +
 +static inline struct gxp_kcs_bmc *to_gxp_kcs_bmc(struct kcs_bmc_device *kcs_bmc)
@@ -152,23 +154,32 @@ index 000000000000..a81a73c0e501
 +static void gxp_kcs_irq_mask_update(struct kcs_bmc_device *kcs_bmc, u8 mask,
 +					u8 state)
 +{
-+	struct device *dev = kcs_bmc->dev;
++	struct gxp_kcs_bmc *priv = to_gxp_kcs_bmc(kcs_bmc);
++	bool enable = state & KCS_BMC_EVENT_TYPE_IBF;
 +
-+	dev_dbg(dev, "Update mask %x state %x\n", mask, state);
++	dev_dbg(kcs_bmc->dev, "Update mask %x state %x\n", mask, state);
++
++	if (!(mask & KCS_BMC_EVENT_TYPE_IBF) || enable == priv->irq_enabled)
++		return;
++
++	priv->irq_enabled = enable;
++	if (enable)
++		enable_irq(priv->irq);
++	else
++		disable_irq_nosync(priv->irq);
 +}
 +
 +static irqreturn_t gxp_kcs_irq(int irq, void *arg)
 +{
 +	struct kcs_bmc_device *kcs_bmc = arg;
 +
-+	if (!kcs_bmc_handle_event(kcs_bmc))
-+		return IRQ_HANDLED;
-+	return IRQ_NONE;
++	return kcs_bmc_handle_event(kcs_bmc);
 +}
 +
 +static int gxp_kcs_config_irq(struct kcs_bmc_device *kcs_bmc,
 +				  struct platform_device *pdev)
 +{
++	struct gxp_kcs_bmc *priv = to_gxp_kcs_bmc(kcs_bmc);
 +	struct device *dev = &pdev->dev;
 +	int irq;
 +
@@ -176,8 +187,9 @@ index 000000000000..a81a73c0e501
 +	if (irq < 0) {
 +		return irq;
 +	}
++	priv->irq = irq;
 +
-+	return devm_request_irq(dev, irq, gxp_kcs_irq, IRQF_SHARED,
++	return devm_request_irq(dev, irq, gxp_kcs_irq, IRQF_NO_AUTOEN,
 +				dev_name(dev), kcs_bmc);
 +}
 +
