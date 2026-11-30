@@ -1,4 +1,4 @@
-From 7fa0ec9eb9c7262f22b3404cf15f5c8ad272a154 Mon Sep 17 00:00:00 2001
+From 1a1b221592148ce0e292cc99afc9be172ca4aee0 Mon Sep 17 00:00:00 2001
 From: Richard Yu <richard.yu@hpe.com>
 Date: Sun, 8 Mar 2026 00:00:00 +0000
 Subject: [PATCH] usb: gadget: udc: add HPE GXP USB device controller driver
@@ -25,11 +25,12 @@ Signed-off-by: Richard Yu <richard.yu@hpe.com>
 Co-developed-by: Christian Walter <christian.walter@9elements.com>
 Signed-off-by: Christian Walter <christian.walter@9elements.com>
 Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
 ---
  drivers/usb/gadget/udc/Kconfig   |    7 +
  drivers/usb/gadget/udc/Makefile  |    1 +
- drivers/usb/gadget/udc/gxp_udc.c | 1217 ++++++++++++++++++++++++++++++
- 3 files changed, 1225 insertions(+)
+ drivers/usb/gadget/udc/gxp_udc.c | 1264 ++++++++++++++++++++++++++++++
+ 3 files changed, 1272 insertions(+)
  create mode 100644 drivers/usb/gadget/udc/gxp_udc.c
 
 diff --git a/drivers/usb/gadget/udc/Kconfig b/drivers/usb/gadget/udc/Kconfig
@@ -64,10 +65,10 @@ index 1b9b1a4f9c57..51df0f39843d 100644
  obj-$(CONFIG_USB_ASPEED_VHUB)	+= aspeed-vhub/
 diff --git a/drivers/usb/gadget/udc/gxp_udc.c b/drivers/usb/gadget/udc/gxp_udc.c
 new file mode 100644
-index 000000000000..cf37c9ab525a
+index 000000000000..19c2c3879e36
 --- /dev/null
 +++ b/drivers/usb/gadget/udc/gxp_udc.c
-@@ -0,0 +1,1217 @@
+@@ -0,0 +1,1264 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +/* Copyright (C) 2022 Hewlett-Packard Enterprise Development Company, L.P. */
 +
@@ -157,6 +158,7 @@ index 000000000000..cf37c9ab525a
 +#define GXP_UDC_CONNECT_MAX_RETRIES	24
 +#define GXP_UDC_IRQ_MAX_ITERATIONS	100
 +#define GXP_UDC_WATCHDOG_MS		10000
++#define GXP_UDC_UNMASK_MS		1000
 +
 +static DEFINE_MUTEX(udcg_init_mutex);
 +static bool udcg_init_done;
@@ -204,6 +206,9 @@ index 000000000000..cf37c9ab525a
 +	spinlock_t lock;
 +	struct delayed_work connect_work;
 +	unsigned int connect_retries;
++	/* EVDIEN bits masked by the IRQ storm guard, re-enabled by unmask_work */
++	u32 masked_events;
++	struct delayed_work unmask_work;
 +};
 +
 +static void gxp_udc_out_0byte_status(struct gxp_udc_ep *ep);
@@ -470,6 +475,7 @@ index 000000000000..cf37c9ab525a
 +{
 +	struct gxp_udc_ep *ep;
 +	struct gxp_udc_drvdata *drvdata;
++	unsigned long flags;
 +	u32 val;
 +
 +	if (!_ep)
@@ -492,9 +498,12 @@ index 000000000000..cf37c9ab525a
 +			usb_endpoint_dir_in(desc),
 +			usb_endpoint_maxp(desc));
 +
++	spin_lock_irqsave(&drvdata->lock, flags);
 +	val = readl(drvdata->base + EVDIEN);
 +	val |= 1 << ep->epnum;
 +	writel(val, drvdata->base + EVDIEN);
++	drvdata->masked_events &= ~(1 << ep->epnum);
++	spin_unlock_irqrestore(&drvdata->lock, flags);
 +
 +	return 0;
 +}
@@ -528,6 +537,7 @@ index 000000000000..cf37c9ab525a
 +	val = readl(ep->drvdata->base + EVDIEN);
 +	val &= ~(1 << ep->epnum);
 +	writel(val, ep->drvdata->base + EVDIEN);
++	ep->drvdata->masked_events &= ~(1 << ep->epnum);
 +
 +	spin_unlock_irqrestore(&ep->drvdata->lock, flags);
 +	return 0;
@@ -609,6 +619,7 @@ index 000000000000..cf37c9ab525a
 +	val = readl(drvdata->base + EVDIEN);
 +	val |= EVDIEN_MASK;
 +	writel(val, drvdata->base + EVDIEN);
++	drvdata->masked_events &= ~EVDIEN_MASK;
 +
 +	regmap_update_bits(drvdata->udcg_map, EVGIEN, BIT(drvdata->vdevnum),
 +			   BIT(drvdata->vdevnum));
@@ -652,6 +663,7 @@ index 000000000000..cf37c9ab525a
 +	val = readl(drvdata->base + EVDIEN);
 +	val &= ~EVDIEN_MASK;
 +	writel(val, drvdata->base + EVDIEN);
++	drvdata->masked_events &= ~EVDIEN_MASK;
 +
 +	regmap_update_bits(drvdata->udcg_map, EVGIEN,
 +			   BIT(drvdata->vdevnum), 0);
@@ -711,8 +723,11 @@ index 000000000000..cf37c9ab525a
 +	gxp_udc_disconnect(drvdata);
 +	drvdata->gadget.speed = USB_SPEED_UNKNOWN;
 +	drvdata->driver = NULL;
++	drvdata->masked_events = 0;
 +
 +	spin_unlock_irqrestore(&drvdata->lock, flags);
++
++	cancel_delayed_work_sync(&drvdata->unmask_work);
 +	return 0;
 +}
 +
@@ -787,6 +802,20 @@ index 000000000000..cf37c9ab525a
 +	/* Schedule another check */
 +	schedule_delayed_work(&drvdata->connect_work,
 +			      msecs_to_jiffies(GXP_UDC_CONNECT_RETRY_MS));
++}
++
++static void gxp_udc_unmask_work(struct work_struct *work)
++{
++	struct gxp_udc_drvdata *drvdata =
++		container_of(work, struct gxp_udc_drvdata, unmask_work.work);
++	unsigned long flags;
++
++	spin_lock_irqsave(&drvdata->lock, flags);
++	if (drvdata->driver && drvdata->masked_events)
++		writel(readl(drvdata->base + EVDIEN) | drvdata->masked_events,
++		       drvdata->base + EVDIEN);
++	drvdata->masked_events = 0;
++	spin_unlock_irqrestore(&drvdata->lock, flags);
 +}
 +
 +static int gxp_udc_pullup(struct usb_gadget *gadget, int is_on)
@@ -1062,6 +1091,7 @@ index 000000000000..cf37c9ab525a
 +	struct gxp_udc_drvdata *drvdata = _drvdata;
 +	u32 evgistat;
 +	u32 evdistat;
++	u32 evdien;
 +	u32 evdcs;
 +	u32 i;
 +	int loops = 0;
@@ -1070,7 +1100,11 @@ index 000000000000..cf37c9ab525a
 +	if (!(evgistat & (1 << drvdata->vdevnum)))
 +		return IRQ_NONE;
 +
-+	evdistat = readl(drvdata->base + EVDISTAT);
++	evdien = readl(drvdata->base + EVDIEN);
++	evdistat = readl(drvdata->base + EVDISTAT) & evdien;
++	if (!(evdistat & EVDISTAT_MASK))
++		return IRQ_NONE;
++
 +	while ((evdistat & EVDISTAT_MASK) && loops++ < GXP_UDC_IRQ_MAX_ITERATIONS) {
 +		if (evdistat & EVDISTAT_PORTEN_CHANGE) {
 +			evdcs = readl(drvdata->base + EVDCS);
@@ -1090,8 +1124,9 @@ index 000000000000..cf37c9ab525a
 +			gxp_udc_ep_init(&drvdata->ep[0],
 +					USB_ENDPOINT_XFER_CONTROL, 1, 64);
 +			spin_unlock(&drvdata->lock);
-+			usb_gadget_udc_reset(&drvdata->gadget,
-+					     drvdata->driver);
++			if (drvdata->driver)
++				usb_gadget_udc_reset(&drvdata->gadget,
++						     drvdata->driver);
 +			writel(EVDISTAT_PORTRST, drvdata->base + EVDISTAT);
 +		}
 +
@@ -1104,16 +1139,27 @@ index 000000000000..cf37c9ab525a
 +		if (evdistat & EVDISTAT_EP0_INT)
 +			gxp_udc_handle_ep0_int(&drvdata->ep[0]);
 +
-+		for (i = 1; i < GXP_UDC_MAX_NUM_EP; i++)
++		for (i = 1; i <= drvdata->fepnum; i++)
 +			if (evdistat & (1 << i))
 +				gxp_udc_handle_ep_int(&drvdata->ep[i]);
 +
-+		evdistat = readl(drvdata->base + EVDISTAT);
++		evdien = readl(drvdata->base + EVDIEN);
++		evdistat = readl(drvdata->base + EVDISTAT) & evdien;
 +	}
 +
-+	if (loops >= GXP_UDC_IRQ_MAX_ITERATIONS)
-+		dev_warn_ratelimited(&drvdata->pdev->dev,
-+				     "IRQ storm detected\n");
++	/* Events still pending after the last iteration are stuck */
++	if (evdistat & EVDISTAT_MASK) {
++		spin_lock(&drvdata->lock);
++		drvdata->masked_events |= evdistat;
++		writel(readl(drvdata->base + EVDIEN) & ~evdistat,
++		       drvdata->base + EVDIEN);
++		spin_unlock(&drvdata->lock);
++		schedule_delayed_work(&drvdata->unmask_work,
++				      msecs_to_jiffies(GXP_UDC_UNMASK_MS));
++		dev_err_ratelimited(&drvdata->pdev->dev,
++				    "vdev%u: stuck events %#x masked\n",
++				    drvdata->vdevnum, evdistat);
++	}
 +
 +	return IRQ_HANDLED;
 +}
@@ -1124,6 +1170,7 @@ index 000000000000..cf37c9ab525a
 +	struct gxp_udc_ep *ep;
 +
 +	INIT_DELAYED_WORK(&drvdata->connect_work, gxp_udc_connect_retry_work);
++	INIT_DELAYED_WORK(&drvdata->unmask_work, gxp_udc_unmask_work);
 +	writel(0, drvdata->base + EVDIEN);
 +
 +	drvdata->gadget.max_speed = USB_SPEED_HIGH;
@@ -1262,6 +1309,7 @@ index 000000000000..cf37c9ab525a
 +
 +	cancel_delayed_work_sync(&drvdata->connect_work);
 +	usb_del_gadget_udc(&drvdata->gadget);
++	cancel_delayed_work_sync(&drvdata->unmask_work);
 +	if (drvdata->ep0_req)
 +		gxp_udc_ep_free_request(&drvdata->ep[0].ep, drvdata->ep0_req);
 +}
@@ -1285,3 +1333,6 @@ index 000000000000..cf37c9ab525a
 +MODULE_AUTHOR("Richard Yu <richard.yu@hpe.com>");
 +MODULE_DESCRIPTION("HPE GXP USB Device Controller driver");
 +MODULE_LICENSE("GPL");
+-- 
+2.56.0
+
