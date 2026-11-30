@@ -25,8 +25,8 @@ Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
 ---
  drivers/soc/hpe/Kconfig    |  12 +
  drivers/soc/hpe/Makefile   |   1 +
- drivers/soc/hpe/gxp-chif.c | 734 +++++++++++++++++++++++++++++++++++++
- 3 files changed, 747 insertions(+)
+ drivers/soc/hpe/gxp-chif.c | 727 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 740 insertions(+)
  create mode 100644 drivers/soc/hpe/gxp-chif.c
 
 diff --git a/drivers/soc/hpe/Kconfig b/drivers/soc/hpe/Kconfig
@@ -64,7 +64,7 @@ new file mode 100644
 index 000000000000..db67bd8951ea
 --- /dev/null
 +++ b/drivers/soc/hpe/gxp-chif.c
-@@ -0,0 +1,734 @@
+@@ -0,0 +1,727 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * HPE GXP Channel Interface (CHIF) driver
@@ -669,10 +669,10 @@ index 000000000000..db67bd8951ea
 +		return dev_err_probe(&pdev->dev, -ENOMEM,
 +				     "No suitable DMA available\n");
 +
-+	drvdata->alloc_buf = dma_alloc_coherent(drvdata->dev,
-+						SHARED_MEM_SIZE * 2,
-+						&drvdata->alloc_buf_dma_addr,
-+						GFP_KERNEL | GFP_DMA);
++	drvdata->alloc_buf = dmam_alloc_coherent(drvdata->dev,
++						 SHARED_MEM_SIZE * 2,
++						 &drvdata->alloc_buf_dma_addr,
++						 GFP_KERNEL | GFP_DMA);
 +	if (!drvdata->alloc_buf)
 +		return dev_err_probe(&pdev->dev, -ENOMEM,
 +				     "Failed to alloc shared memory\n");
@@ -696,6 +696,17 @@ index 000000000000..db67bd8951ea
 +	drvdata->ccb_table = (struct ccb *)drvdata->shmem;
 +	drvdata->shmem_chif_header = drvdata->shmem + 0x4000;
 +
++	/* The IRQ handler uses these, so set them up before requesting it */
++	for (i = 0; i < MAX_CHANNELS; i++) {
++		init_waitqueue_head(&drvdata->wait[i]);
++		drvdata->waiting[i] = false;
++	}
++
++	/* Initialize packet queue for channel 24 */
++	memset(&drvdata->chif24_queue, 0, sizeof(struct chif_queue));
++	drvdata->chif24_queue.max_size = SHARED_MEM_CHIF_QUEUE_SIZE;
++	drvdata->chif24_queue.max_pkt_len = SHARED_MEM_CHIF_DESCRIPTOR_SIZE;
++
 +	/* Initialize shared memory configuration */
 +	reg = drvdata->shmem_phys;
 +	reg |= 0x09; /* size code for 1MB */
@@ -704,21 +715,18 @@ index 000000000000..db67bd8951ea
 +
 +	rc = platform_get_irq(pdev, 0);
 +	if (rc < 0)
-+		goto dma_free;
++		return rc;
 +	drvdata->irq = rc;
 +
 +	rc = devm_request_irq(drvdata->dev, drvdata->irq, chif_irq_handle,
 +			      IRQF_SHARED, DEVICE_NAME, drvdata);
-+	if (rc < 0) {
-+		dev_err(drvdata->dev, "IRQ request failed\n");
-+		goto dma_free;
-+	}
++	if (rc < 0)
++		return dev_err_probe(drvdata->dev, rc, "IRQ request failed\n");
 +
 +	rc = alloc_chrdev_region(&drvdata->devid, 0, DEVICE_COUNT, DEVICE_NAME);
 +	if (rc < 0) {
 +		dev_err(drvdata->dev, "Unable to alloc char device\n");
-+		rc = -ENODEV;
-+		goto dma_free;
++		return -ENODEV;
 +	}
 +
 +	/* Create device node for chif24 */
@@ -745,16 +753,6 @@ index 000000000000..db67bd8951ea
 +		goto del_cdev;
 +	}
 +
-+	for (i = 0; i < MAX_CHANNELS; i++) {
-+		init_waitqueue_head(&drvdata->wait[i]);
-+		drvdata->waiting[i] = false;
-+	}
-+
-+	/* Initialize packet queue for channel 24 */
-+	memset(&drvdata->chif24_queue, 0, sizeof(struct chif_queue));
-+	drvdata->chif24_queue.max_size = SHARED_MEM_CHIF_QUEUE_SIZE;
-+	drvdata->chif24_queue.max_pkt_len = SHARED_MEM_CHIF_DESCRIPTOR_SIZE;
-+
 +	chif_doorbell26(drvdata);
 +	return 0;
 +
@@ -762,9 +760,6 @@ index 000000000000..db67bd8951ea
 +	cdev_del(&drvdata->chif_cdev);
 +unregister_chrdev:
 +	unregister_chrdev_region(drvdata->devid, DEVICE_COUNT);
-+dma_free:
-+	dma_free_coherent(drvdata->dev, SHARED_MEM_SIZE * 2, drvdata->alloc_buf,
-+			  drvdata->alloc_buf_dma_addr);
 +	return rc;
 +}
 +
@@ -776,8 +771,6 @@ index 000000000000..db67bd8951ea
 +		       MKDEV(MAJOR(drvdata->devid), CHANNEL_SHAREMEM));
 +	cdev_del(&drvdata->chif_cdev);
 +	unregister_chrdev_region(drvdata->devid, DEVICE_COUNT);
-+	dma_free_coherent(drvdata->dev, SHARED_MEM_SIZE * 2, drvdata->alloc_buf,
-+			  drvdata->alloc_buf_dma_addr);
 +}
 +
 +static const struct of_device_id chif_of_match[] = {
