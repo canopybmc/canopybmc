@@ -15,10 +15,17 @@ defaults:
     proto: ssh
     options:
       host: "[[attributes.BMC]]"
-      user: "root"
+      port: "[[attributes.SSHPort]]"
+      user: "[[attributes.BMCUser]]"
       password: "[[attributes.BMCPassword]]"
   local: &local
     proto: local
+
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
 
 stages:
   - name: Fan Stack Services
@@ -92,16 +99,19 @@ stages:
 
   - name: Power On Host
     steps:
-      - cmd: shell
+      - cmd: redfish
         name: Power on host via Redfish
         transport: *local
         options:
           timeout: 30s
         parameters:
-          command: |
-            HTTP=$(curl -sk -u root:[[attributes.BMCPassword]] -X POST -H 'Content-Type: application/json' -d '{"ResetType":"On"}' -o /dev/null -w '%{http_code}' https://[[attributes.BMC]]/redfish/v1/Systems/system/Actions/ComputerSystem.Reset)
-            echo "Power On HTTP=$HTTP"
-            [ "$HTTP" = 200 ] || [ "$HTTP" = 204 ]
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
+            body: {ResetType: "On"}
+            status: [200, 204]
       - cmd: shell
         name: Fan supply on
         transport: *bmc_ssh
@@ -257,7 +267,7 @@ stages:
           timeout: 30s
         parameters:
           command: |
-            R=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/ThermalSubsystem/Fans | tr -d ' \n')
+            R=$(curl -sk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] https://[[attributes.BMC]]:[[attributes.RedfishPort]][[attributes.RedfishChassis]]/ThermalSubsystem/Fans | tr -d ' \n')
             M=$(echo "$R" | sed -n 's/.*"Members@odata.count":\([0-9]*\).*/\1/p')
             echo "Members@odata.count=$M"; OK=true
             [ "$M" = 7 ] || OK=false
@@ -274,7 +284,7 @@ stages:
           command: |
             OK=true
             for C in 1 2 3 4 5 6 7; do
-              R=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/ThermalSubsystem/Fans/Fan_$C | tr -d ' \n')
+              R=$(curl -sk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] https://[[attributes.BMC]]:[[attributes.RedfishPort]][[attributes.RedfishChassis]]/ThermalSubsystem/Fans/Fan_$C | tr -d ' \n')
               S=$(echo "$R" | sed -n 's/.*"State":"\([A-Za-z]*\)".*/\1/p')
               H=$(echo "$R" | sed -n 's/.*"Health":"\([A-Za-z]*\)".*/\1/p')
               case $C in 1|2) W=Absent;; *) W=Enabled;; esac
@@ -291,28 +301,31 @@ stages:
           command: |
             OK=true
             for C in 1 2 3 4 5 6 7; do
-              R=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/ThermalSubsystem/Fans/Fan_$C | tr -d ' \n')
+              R=$(curl -sk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] https://[[attributes.BMC]]:[[attributes.RedfishPort]][[attributes.RedfishChassis]]/ThermalSubsystem/Fans/Fan_$C | tr -d ' \n')
               U=$(echo "$R" | sed -n 's/.*"DataSourceUri":"\([^"]*\)".*/\1/p')
               V=$(echo "$R" | sed -n 's/.*"SpeedPercent":{[^}]*"Reading":\([0-9.]*\).*/\1/p')
               P=${V%.*}
               echo "Fan_$C DataSourceUri=$U Reading=$V"
-              [ "$U" = "/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors/fanpwm_Pwm_$C" ] || OK=false
+              [ "$U" = "[[attributes.RedfishChassis]]/Sensors/fanpwm_Pwm_$C" ] || OK=false
               [ -n "$P" ] && [ "$P" -ge 5 ] && [ "$P" -le 100 ] || { echo "FAIL: Fan_$C Reading not in 5-100%"; OK=false; }
             done
             $OK
 
   - name: Power Off Host
     steps:
-      - cmd: shell
+      - cmd: redfish
         name: Power off host via Redfish
         transport: *local
         options:
           timeout: 30s
         parameters:
-          command: |
-            HTTP=$(curl -sk -u root:[[attributes.BMCPassword]] -X POST -H 'Content-Type: application/json' -d '{"ResetType":"ForceOff"}' -o /dev/null -w '%{http_code}' https://[[attributes.BMC]]/redfish/v1/Systems/system/Actions/ComputerSystem.Reset)
-            echo "ForceOff HTTP=$HTTP"
-            [ "$HTTP" = 200 ] || [ "$HTTP" = 204 ]
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishSystem]]/Actions/ComputerSystem.Reset"
+            body: {ResetType: ForceOff}
+            status: [200, 204]
       - cmd: shell
         name: Fan supply off
         transport: *bmc_ssh

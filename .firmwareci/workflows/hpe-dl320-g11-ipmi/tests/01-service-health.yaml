@@ -1,53 +1,63 @@
 name: "Smoke: Service Health"
 description: >-
-  Verify all critical IPMI services are running.
-  Each step checks one systemd unit via systemctl is-active.
+  Verify that the IPMI services are running: the IPMI host daemon, the KCS
+  bridge of the host interface and the IPMI SEL logger. Each step checks one
+  systemd unit with systemctl is-active.
 
 defaults:
-  transport: &bmc_ssh
+  local: &local
+    proto: local
+  bmc: &bmc
     proto: ssh
     options:
       host: "[[attributes.BMC]]"
-      user: "root"
+      port: "[[attributes.SSHPort]]"
+      user: "[[attributes.BMCUser]]"
       password: "[[attributes.BMCPassword]]"
 
 stages:
   - name: Critical Services Running
+    on-failure: continue
     steps:
       - cmd: shell
-        name: Ipmi Host service
-        transport: *bmc_ssh
+        name: IPMI host service is active
+        transport: *bmc
         parameters:
           command: systemctl is-active phosphor-ipmi-host.service
+          expect:
+            - regex: '^active\s*$'
       - cmd: shell
-        name: Ipmi KCS service
-        transport: *bmc_ssh
+        name: IPMI KCS service is active
+        transport: *bmc
         parameters:
-          command: systemctl is-active phosphor-ipmi-kcs@ipmi_kcs1.service
+          command: systemctl is-active "[[attributes.IPMI.KCSUnit]]"
+          expect:
+            - regex: '^active\s*$'
       - cmd: shell
-        name: Ipmi Log (SEL)
-        transport: *bmc_ssh
+        name: IPMI SEL logger is active
+        transport: *bmc
         parameters:
           command: systemctl is-active xyz.openbmc_project.Logging.IPMI
+          expect:
+            - regex: '^active\s*$'
   - name: BMC collection on failure
     on-failure: continue
     run-condition: failure
     steps:
       - cmd: redfish
         name: Collect a BMC dump
-        transport: &local
-          proto: local
+        transport: *local
         options:
           timeout: 15m
         parameters:
-          host: "[[attributes.BMC]]"
+          host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
           auth:
-            user: root
+            user: "[[attributes.BMCUser]]"
             password: "[[attributes.BMCPassword]]"
           validate: request
           request:
             method: POST
-            path: /redfish/v1/Managers/bmc/LogServices/Dump/Actions/LogService.CollectDiagnosticData
+            path: "[[attributes.RedfishManager]]/LogServices/Dump/Actions/LogService.CollectDiagnosticData"
             body: { DiagnosticDataType: Manager }
             status: [200, 202]
             task: { wait: 10m, interval: 5s }
@@ -59,11 +69,11 @@ stages:
           timeout: 10m
         parameters:
           command: |
-            b=https://[[attributes.BMC]]
-            e=$(curl -fsSk -u root:[[attributes.BMCPassword]] $b/redfish/v1/Managers/bmc/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
-            u=$(curl -fsSk -u root:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            b=https://[[attributes.BMC]]:[[attributes.RedfishPort]]
+            e=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b[[attributes.RedfishManager]]/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
             f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
-            curl -fsSk -u root:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
             curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
           expect:
             - regex: '"uuid":"[0-9a-f-]{36}"'
