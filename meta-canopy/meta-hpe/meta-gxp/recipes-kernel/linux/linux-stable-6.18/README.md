@@ -9,6 +9,7 @@ Every patch should contain an "Upstream-Status" tag as described in the
 - 0002 # spi: gxp: support addressed reads with dummy cycles
 - 0003 # i2c: gxp: fix use of error pointer on syscon lookup failure
 - 0090 # i2c: gxp: support SMBus block read (I2C_M_RECV_LEN)
+- 0092 # i2c: gxp: clear stray master events and abort on timeout
 - 0004 # mtd: spi-nor: macronix: allow MX66L51235F probe without SFDP
 
 ## Changes to upstream
