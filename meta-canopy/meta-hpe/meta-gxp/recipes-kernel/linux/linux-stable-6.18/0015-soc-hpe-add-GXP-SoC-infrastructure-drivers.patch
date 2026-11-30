@@ -23,9 +23,9 @@ Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
  drivers/soc/hpe/gxp-fn2.c        | 279 ++++++++++++
  drivers/soc/hpe/gxp-soclib.c     |  37 ++
  drivers/soc/hpe/gxp-soclib.h     |  14 +
- drivers/soc/hpe/gxp-xreg.c       | 752 +++++++++++++++++++++++++++++++
- include/linux/soc/hpe/gxp-regs.h | 208 +++++++++
- 10 files changed, 1628 insertions(+)
+ drivers/soc/hpe/gxp-xreg.c       | 800 +++++++++++++++++++++++++++++++
+ include/linux/soc/hpe/gxp-regs.h | 214 +++++++++
+ 10 files changed, 1682 insertions(+)
  create mode 100644 drivers/soc/hpe/Kconfig
  create mode 100644 drivers/soc/hpe/Makefile
  create mode 100644 drivers/soc/hpe/gxp-csm.c
@@ -766,7 +766,7 @@ new file mode 100644
 index 000000000000..709a56222bff
 --- /dev/null
 +++ b/drivers/soc/hpe/gxp-xreg.c
-@@ -0,0 +1,752 @@
+@@ -0,0 +1,800 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * HPE GXP XREG (Extended Register Block) driver
@@ -789,6 +789,7 @@ index 000000000000..709a56222bff
 +#include <linux/platform_device.h>
 +#include <linux/regmap.h>
 +#include <linux/soc/hpe/gxp-regs.h>
++#include <linux/spinlock.h>
 +
 +#include "gxp-soclib.h"
 +
@@ -898,6 +899,10 @@ index 000000000000..709a56222bff
 +	void __iomem *flash_select_reg;
 +	int irq;
 +	u8 psu_presence;
++	/* Serializes read-modify-write of the GRP5 and GRP6 registers */
++	raw_spinlock_t lock;
++	/* Bitmap of unmasked PSU lines. All of them share one source. */
++	u8 psu_irq_en;
 +};
 +
 +static ssize_t server_id_show(struct device *dev,
@@ -1267,70 +1272,112 @@ index 000000000000..709a56222bff
 +	}
 +}
 +
++/*
++ * GRP5 (0xc0, buttons) and GRP6 (0xc4, PSU) use the same layout. Bits
++ * [7:0] are latched flags (write 1 to clear), [15:8] are per-source masks
++ * (1 = masked) and [23:16] are the raw state (read-only). Clearing a mask
++ * bit enables a source, and writing its flag bit acknowledges it. This
++ * writes the other mask bits back unchanged and the other flag bits as
++ * zero, so it changes only the requested source.
++ */
++static void __gxp_xreg_grp_update(struct gxp_xreg_drvdata *drvdata,
++				  unsigned int reg, u32 set_mask, u32 clr_mask,
++				  u32 ack)
++{
++	u32 val;
++
++	lockdep_assert_held(&drvdata->lock);
++
++	val = readl(drvdata->base + reg) & XREG_INT_GRP_MASKS;
++	val = (val | set_mask) & ~clr_mask;
++	writel(val | (ack & XREG_INT_GRP_FLAGS), drvdata->base + reg);
++}
++
++static void gxp_xreg_grp_update(struct gxp_xreg_drvdata *drvdata,
++				unsigned int reg, u32 set_mask, u32 clr_mask,
++				u32 ack)
++{
++	guard(raw_spinlock_irqsave)(&drvdata->lock);
++	__gxp_xreg_grp_update(drvdata, reg, set_mask, clr_mask, ack);
++}
++
++/* All PSU lines share the GRP6 presence-change source */
++static void gxp_xreg_psu_irq_set_mask(struct gxp_xreg_drvdata *drvdata,
++				      unsigned int psu, bool unmask)
++{
++	const u32 mask = XREG_INT_GRP6_PSU_FLAG << XREG_INT_GRP_MASK_SHIFT;
++
++	guard(raw_spinlock_irqsave)(&drvdata->lock);
++
++	if (unmask) {
++		if (!drvdata->psu_irq_en)
++			__gxp_xreg_grp_update(drvdata, XREG_INT_GRP6_BASE, 0,
++					      mask, XREG_INT_GRP6_PSU_FLAG);
++		drvdata->psu_irq_en |= BIT(psu);
++	} else {
++		drvdata->psu_irq_en &= ~BIT(psu);
++		if (!drvdata->psu_irq_en)
++			__gxp_xreg_grp_update(drvdata, XREG_INT_GRP6_BASE,
++					      mask, 0, 0);
++	}
++}
++
 +static void gxp_gpio_irq_ack(struct irq_data *d)
 +{
 +	struct gpio_chip *chip = irq_data_get_irq_chip_data(d);
 +	struct gxp_xreg_drvdata *drvdata = gpiochip_get_data(chip);
-+	unsigned int val, tmp;
++	irq_hw_number_t hwirq = irqd_to_hwirq(d);
 +
-+	/* Clear latched interrupt for GRP5 */
-+	val = readl(drvdata->base + XREG_INT_GRP5_BASE);
-+	tmp = val & ~0xFF;
-+	tmp |= 0xFF;
-+	writel(tmp, drvdata->base + XREG_INT_GRP5_BASE);
-+
-+	/* Clear latched interrupt for GRP6 */
-+	val = readl(drvdata->base + XREG_INT_GRP6_BASE);
-+	tmp = val & ~0xFF;
-+	tmp |= 0xFF;
-+	writel(tmp, drvdata->base + XREG_INT_GRP6_BASE);
++	switch (hwirq) {
++	case PWR_BTN_INT ... SLP_INT:
++		gxp_xreg_grp_update(drvdata, XREG_INT_GRP5_BASE, 0, 0,
++				    BIT(hwirq - PWR_BTN_INT));
++		break;
++	case PSU1_INST ... PSU8_INST:
++		gxp_xreg_grp_update(drvdata, XREG_INT_GRP6_BASE, 0, 0,
++				    XREG_INT_GRP6_PSU_FLAG);
++		break;
++	default:
++		break;
++	}
 +}
 +
-+static void gxp_gpio_irq_set_mask(struct irq_data *d, bool set)
++static void gxp_gpio_irq_set_mask(struct irq_data *d, bool unmask)
 +{
 +	struct gpio_chip *chip = irq_data_get_irq_chip_data(d);
 +	struct gxp_xreg_drvdata *drvdata = gpiochip_get_data(chip);
 +	irq_hw_number_t hwirq = irqd_to_hwirq(d);
-+	unsigned int val, tmp;
++	u32 flag, mask;
 +
-+	/* Update GRP5 mask */
-+	if (hwirq >= PWR_BTN_INT && hwirq <= SLP_INT) {
-+		unsigned int mask = BIT(8 + hwirq - PWR_BTN_INT);
-+
-+		val = readl(drvdata->base + XREG_INT_GRP5_BASE);
-+		tmp = val & ~mask;
-+		if (!set)
-+			tmp |= mask;
-+		writel(tmp, drvdata->base + XREG_INT_GRP5_BASE);
++	switch (hwirq) {
++	case PWR_BTN_INT ... SLP_INT:
++		flag = BIT(hwirq - PWR_BTN_INT);
++		mask = flag << XREG_INT_GRP_MASK_SHIFT;
++		/* Unmasking also clears a press latched while masked */
++		if (unmask)
++			gxp_xreg_grp_update(drvdata, XREG_INT_GRP5_BASE, 0,
++					    mask, flag);
++		else
++			gxp_xreg_grp_update(drvdata, XREG_INT_GRP5_BASE, mask,
++					    0, 0);
++		break;
++	case PSU1_INST ... PSU8_INST:
++		gxp_xreg_psu_irq_set_mask(drvdata, hwirq - PSU1_INST, unmask);
++		break;
++	default:
++		break;
 +	}
-+
-+	/* Clear interrupt flags */
-+	val = readl(drvdata->base + XREG_INT_GRP5_BASE);
-+	tmp = val & ~0xFF;
-+	tmp |= 0xFF;
-+	writel(tmp, drvdata->base + XREG_INT_GRP5_BASE);
-+
-+	/* Update GRP6 mask */
-+	val = readl(drvdata->base + XREG_INT_GRP6_BASE);
-+	tmp = val & ~BIT(10);
-+	if (!set)
-+		tmp |= BIT(10);
-+	writel(tmp, drvdata->base + XREG_INT_GRP6_BASE);
-+
-+	/* Clear interrupt flags */
-+	val = readl(drvdata->base + XREG_INT_GRP6_BASE);
-+	tmp = val & ~0xFF;
-+	tmp |= 0xFF;
-+	writel(tmp, drvdata->base + XREG_INT_GRP6_BASE);
 +}
 +
 +static void gxp_gpio_irq_mask(struct irq_data *d)
 +{
 +	gxp_gpio_irq_set_mask(d, false);
++	gpiochip_disable_irq(irq_data_get_irq_chip_data(d), irqd_to_hwirq(d));
 +}
 +
 +static void gxp_gpio_irq_unmask(struct irq_data *d)
 +{
++	gpiochip_enable_irq(irq_data_get_irq_chip_data(d), irqd_to_hwirq(d));
 +	gxp_gpio_irq_set_mask(d, true);
 +}
 +
@@ -1347,55 +1394,44 @@ index 000000000000..709a56222bff
 +static irqreturn_t gxp_xreg_irq_handle(int irq, void *_drvdata)
 +{
 +	struct gxp_xreg_drvdata *drvdata = _drvdata;
-+	unsigned int val, tmp;
++	u32 raw5, raw6, grp5, grp6;
 +	unsigned long flags;
 +	int i;
 +
-+	/* Handle XREG interrupt group 5 (power button, UID, SLP) */
-+	val = readb(drvdata->base + XREG_INT_GRP5_FLAG);
-+	flags = val;
-+	for_each_set_bit(i, &flags, 3) {
-+		int hwirq = i + XREG_INT_GRP5_PIN_BASE;
-+		int girq = irq_find_mapping(drvdata->gpio_chip.irq.domain, hwirq);
++	raw5 = readl(drvdata->base + XREG_INT_GRP5_BASE);
++	raw6 = readl(drvdata->base + XREG_INT_GRP6_BASE);
 +
-+		if (girq)
-+			generic_handle_irq(girq);
-+	}
++	if (!(raw5 & XREG_INT_GRP_FLAGS) && !(raw6 & XREG_INT_GRP_FLAGS))
++		return IRQ_NONE;
 +
-+	/* Handle XREG interrupt group 6 (PSU events) */
-+	val = readb(drvdata->base + XREG_INT_GRP6_FLAG);
-+	flags = val;
-+	if (flags & BIT(2)) {
++	/*
++	 * Acknowledge all latched flags before dispatching. A flag left set
++	 * keeps the line asserted, and clearing it after dispatch would lose
++	 * an edge that arrives meanwhile. Dispatch only unmasked sources.
++	 */
++	gxp_xreg_grp_update(drvdata, XREG_INT_GRP5_BASE, 0, 0, raw5);
++	gxp_xreg_grp_update(drvdata, XREG_INT_GRP6_BASE, 0, 0, raw6);
++
++	grp5 = raw5 & ~(raw5 >> XREG_INT_GRP_MASK_SHIFT) & XREG_INT_GRP_FLAGS;
++	grp6 = raw6 & ~(raw6 >> XREG_INT_GRP_MASK_SHIFT) & XREG_INT_GRP_FLAGS;
++
++	/* Group 5: power button, UID button, sleep button */
++	flags = grp5;
++	for_each_set_bit(i, &flags, 3)
++		generic_handle_domain_irq(drvdata->gpio_chip.irq.domain,
++					  i + XREG_INT_GRP5_PIN_BASE);
++
++	/* Group 6: PSU presence change */
++	if (grp6 & XREG_INT_GRP6_PSU_FLAG) {
 +		u8 old_psu = drvdata->psu_presence;
 +		u8 new_psu = readb(drvdata->base + XREG_PSU_PRESENCE);
 +
-+		if (old_psu != new_psu) {
-+			for (i = 0; i < 8; i++) {
-+				if ((new_psu ^ old_psu) & BIT(i)) {
-+					int hwirq = i + XREG_INT_GRP6_PIN_BASE;
-+					int girq;
-+
-+					girq = irq_find_mapping(drvdata->gpio_chip.irq.domain,
-+								hwirq);
-+					if (girq)
-+						generic_handle_irq(girq);
-+				}
-+			}
-+			drvdata->psu_presence = new_psu;
-+		}
++		flags = old_psu ^ new_psu;
++		for_each_set_bit(i, &flags, 8)
++			generic_handle_domain_irq(drvdata->gpio_chip.irq.domain,
++						  i + XREG_INT_GRP6_PIN_BASE);
++		drvdata->psu_presence = new_psu;
 +	}
-+
-+	/* Clear interrupt flags for GRP5 */
-+	val = readl(drvdata->base + XREG_INT_GRP5_BASE);
-+	tmp = val & ~0xFF;
-+	tmp |= 0xFF;
-+	writel(tmp, drvdata->base + XREG_INT_GRP5_BASE);
-+
-+	/* Clear interrupt flags for GRP6 */
-+	val = readl(drvdata->base + XREG_INT_GRP6_BASE);
-+	tmp = val & ~0xFF;
-+	tmp |= 0xFF;
-+	writel(tmp, drvdata->base + XREG_INT_GRP6_BASE);
 +
 +	return IRQ_HANDLED;
 +}
@@ -1428,6 +1464,7 @@ index 000000000000..709a56222bff
 +		return -ENOMEM;
 +
 +	platform_set_drvdata(pdev, drvdata);
++	raw_spin_lock_init(&drvdata->lock);
 +
 +	/* Map XREG register block */
 +	drvdata->base = devm_platform_ioremap_resource(pdev, 0);
@@ -1440,6 +1477,17 @@ index 000000000000..709a56222bff
 +	if (IS_ERR(drvdata->xreg_map))
 +		return dev_err_probe(&pdev->dev, PTR_ERR(drvdata->xreg_map),
 +				     "failed to find xreg regmap\n");
++
++	/*
++	 * Mask the button and PSU presence sources and clear stale flags.
++	 * The irqchip unmasks each source when a consumer requests its IRQ.
++	 */
++	gxp_xreg_grp_update(drvdata, XREG_INT_GRP5_BASE,
++			    XREG_INT_GRP5_BTN_FLAGS << XREG_INT_GRP_MASK_SHIFT, 0,
++			    XREG_INT_GRP5_BTN_FLAGS);
++	gxp_xreg_grp_update(drvdata, XREG_INT_GRP6_BASE,
++			    XREG_INT_GRP6_PSU_FLAG << XREG_INT_GRP_MASK_SHIFT, 0,
++			    XREG_INT_GRP6_PSU_FLAG);
 +
 +	/* Setup GPIO chip */
 +	drvdata->gpio_chip.label = "gxp-xreg";
@@ -1524,7 +1572,7 @@ new file mode 100644
 index 000000000000..61ac3adc2605
 --- /dev/null
 +++ b/include/linux/soc/hpe/gxp-regs.h
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,214 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * HPE GXP SoC Register Definitions
@@ -1648,6 +1696,12 @@ index 000000000000..61ac3adc2605
 +/* Interrupt group enable bits */
 +#define XREG_INT_GRP5_EN	BIT(4)
 +#define XREG_INT_GRP6_EN	BIT(5)
++
++#define XREG_INT_GRP_FLAGS	GENMASK(7, 0)
++#define XREG_INT_GRP_MASKS	GENMASK(15, 8)
++#define XREG_INT_GRP_MASK_SHIFT	8
++#define XREG_INT_GRP5_BTN_FLAGS	GENMASK(2, 0)
++#define XREG_INT_GRP6_PSU_FLAG	BIT(2)
 +
 +/*
 + * CSM (Slave Instrumentation and System Support) at 0x80000000
