@@ -19,12 +19,12 @@ Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
  drivers/soc/hpe/Kconfig          |  61 +++
  drivers/soc/hpe/Makefile         |   9 +
  drivers/soc/hpe/gxp-csm.c        | 266 +++++++++++
- drivers/soc/hpe/gxp-fn2.c        | 279 ++++++++++++
+ drivers/soc/hpe/gxp-fn2.c        | 319 ++++++++++++
  drivers/soc/hpe/gxp-soclib.c     |  37 ++
  drivers/soc/hpe/gxp-soclib.h     |  14 +
  drivers/soc/hpe/gxp-xreg.c       | 747 +++++++++++++++++++++++++++++++
  include/linux/soc/hpe/gxp-regs.h | 208 +++++++++
- 10 files changed, 1623 insertions(+)
+ 10 files changed, 1663 insertions(+)
  create mode 100644 drivers/soc/hpe/Kconfig
  create mode 100644 drivers/soc/hpe/Makefile
  create mode 100644 drivers/soc/hpe/gxp-csm.c
@@ -417,7 +417,7 @@ new file mode 100644
 index 000000000000..306c5e66dde8
 --- /dev/null
 +++ b/drivers/soc/hpe/gxp-fn2.c
-@@ -0,0 +1,279 @@
+@@ -0,0 +1,319 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * HPE GXP FN2 (Embedded Management Processor Support and Configuration) driver
@@ -440,6 +440,7 @@ index 000000000000..306c5e66dde8
 +#include <linux/platform_device.h>
 +#include <linux/regmap.h>
 +#include <linux/soc/hpe/gxp-regs.h>
++#include <linux/spinlock.h>
 +
 +/* GPIO pin definitions */
 +enum fn2_gpio_pin {
@@ -456,6 +457,10 @@ index 000000000000..306c5e66dde8
 +	struct gpio_chip gpio_chip;
 +	int irq;
 +	int btn_state;
++	/* protects irq_en and the SEVMASK read-modify-write */
++	raw_spinlock_t lock;
++	/* lines whose interrupt is unmasked */
++	unsigned long irq_en;
 +};
 +
 +static int gxp_fn2_gpio_get(struct gpio_chip *chip, unsigned int offset)
@@ -541,31 +546,62 @@ index 000000000000..306c5e66dde8
 +	}
 +}
 +
++static u32 gxp_fn2_event_bit(irq_hw_number_t hwirq)
++{
++	switch (hwirq) {
++	case PGOOD:
++		return FN2_SEVSTAT_PGOOD;
++	case PERST:
++		return FN2_SEVSTAT_PERST;
++	default:
++		return 0;
++	}
++}
++
 +static void gxp_fn2_gpio_irq_ack(struct irq_data *d)
 +{
 +	struct gpio_chip *chip = irq_data_get_irq_chip_data(d);
 +	struct gxp_fn2_drvdata *drvdata = gpiochip_get_data(chip);
++	u32 bit = gxp_fn2_event_bit(irqd_to_hwirq(d));
 +
-+	/* Clear latched interrupt */
-+	regmap_update_bits(drvdata->fn2_map, FN2_SEVSTAT, 0xFFFF, 0xFFFF);
++	/* Event bits are write-one-to-clear */
++	if (bit)
++		writel(bit, drvdata->base + FN2_SEVSTAT);
 +}
 +
-+static void gxp_fn2_gpio_irq_set_mask(struct irq_data *d, bool set)
++static void gxp_fn2_gpio_irq_set_mask(struct irq_data *d, bool unmask)
 +{
 +	struct gpio_chip *chip = irq_data_get_irq_chip_data(d);
 +	struct gxp_fn2_drvdata *drvdata = gpiochip_get_data(chip);
++	irq_hw_number_t hwirq = irqd_to_hwirq(d);
++	u32 val;
 +
-+	regmap_update_bits(drvdata->fn2_map, FN2_SEVMASK, FN2_SEVMASK_EN,
-+			   set ? FN2_SEVMASK_EN : 0);
++	if (!gxp_fn2_event_bit(hwirq))
++		return;
++
++	/* PGOOD and PERST share the SEVMASK enable bit */
++	guard(raw_spinlock_irqsave)(&drvdata->lock);
++	if (unmask)
++		__set_bit(hwirq, &drvdata->irq_en);
++	else
++		__clear_bit(hwirq, &drvdata->irq_en);
++	val = readl(drvdata->base + FN2_SEVMASK);
++	if (drvdata->irq_en)
++		val |= FN2_SEVMASK_EN;
++	else
++		val &= ~FN2_SEVMASK_EN;
++	writel(val, drvdata->base + FN2_SEVMASK);
 +}
 +
 +static void gxp_fn2_gpio_irq_mask(struct irq_data *d)
 +{
 +	gxp_fn2_gpio_irq_set_mask(d, false);
++	gpiochip_disable_irq(irq_data_get_irq_chip_data(d), irqd_to_hwirq(d));
 +}
 +
 +static void gxp_fn2_gpio_irq_unmask(struct irq_data *d)
 +{
++	gpiochip_enable_irq(irq_data_get_irq_chip_data(d), irqd_to_hwirq(d));
 +	gxp_fn2_gpio_irq_set_mask(d, true);
 +}
 +
@@ -582,29 +618,26 @@ index 000000000000..306c5e66dde8
 +static irqreturn_t gxp_fn2_irq_handle(int irq, void *_drvdata)
 +{
 +	struct gxp_fn2_drvdata *drvdata = _drvdata;
-+	unsigned int val;
-+	int girq;
++	struct irq_domain *domain = drvdata->gpio_chip.irq.domain;
++	u32 val, clear = 0;
 +
-+	/* Handle system event */
-+	val = readb(drvdata->base + FN2_SEVSTAT);
++	/* Bits [15:0] hold events, bits [31:16] the current line states */
++	val = readl(drvdata->base + FN2_SEVSTAT) & 0xffff;
++	if (!val)
++		return IRQ_NONE;
 +
-+	if (val & FN2_SEVSTAT_PGOOD) {
-+		girq = irq_find_mapping(drvdata->gpio_chip.irq.domain, PGOOD);
-+		if (girq)
-+			generic_handle_irq(girq);
-+		else
-+			regmap_update_bits(drvdata->fn2_map, FN2_SEVSTAT,
-+					   0xFFFF, 0xFFFF);
-+	}
++	/* generic_handle_domain_irq() acks the event through irq_ack */
++	if ((val & FN2_SEVSTAT_PGOOD) &&
++	    generic_handle_domain_irq(domain, PGOOD))
++		clear |= FN2_SEVSTAT_PGOOD;
 +
-+	if (val & FN2_SEVSTAT_PERST) {
-+		girq = irq_find_mapping(drvdata->gpio_chip.irq.domain, PERST);
-+		if (girq)
-+			generic_handle_irq(girq);
-+		else
-+			regmap_update_bits(drvdata->fn2_map, FN2_SEVSTAT,
-+					   0xFFFF, 0xFFFF);
-+	}
++	if ((val & FN2_SEVSTAT_PERST) &&
++	    generic_handle_domain_irq(domain, PERST))
++		clear |= FN2_SEVSTAT_PERST;
++
++	clear |= val & ~(FN2_SEVSTAT_PGOOD | FN2_SEVSTAT_PERST);
++	if (clear)
++		writel(clear, drvdata->base + FN2_SEVSTAT);
 +
 +	return IRQ_HANDLED;
 +}
@@ -636,6 +669,7 @@ index 000000000000..306c5e66dde8
 +		return -ENOMEM;
 +
 +	platform_set_drvdata(pdev, drvdata);
++	raw_spin_lock_init(&drvdata->lock);
 +
 +	/* Map FN2 registers */
 +	drvdata->base = devm_platform_ioremap_resource(pdev, 0);
@@ -658,6 +692,12 @@ index 000000000000..306c5e66dde8
 +	drvdata->gpio_chip.direction_output = gxp_fn2_gpio_direction_output;
 +	drvdata->gpio_chip.base = -1;
 +	drvdata->gpio_chip.ngpio = 50;
++
++	/* Events stay disabled until a consumer requests an interrupt */
++	writel(readl(drvdata->base + FN2_SEVMASK) & ~FN2_SEVMASK_EN,
++	       drvdata->base + FN2_SEVMASK);
++	writel(FN2_SEVSTAT_PGOOD | FN2_SEVSTAT_PERST,
++	       drvdata->base + FN2_SEVSTAT);
 +
 +	/* Setup IRQ chip */
 +	girq = &drvdata->gpio_chip.irq;
