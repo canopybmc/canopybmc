@@ -20,8 +20,8 @@ Signed-off-by: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
 ---
  drivers/peci/controller/Kconfig    |  16 ++
  drivers/peci/controller/Makefile   |   1 +
- drivers/peci/controller/peci-gxp.c | 271 +++++++++++++++++++++++++++++
- 3 files changed, 288 insertions(+)
+ drivers/peci/controller/peci-gxp.c | 275 +++++++++++++++++++++++++++++
+ 3 files changed, 292 insertions(+)
  create mode 100644 drivers/peci/controller/peci-gxp.c
 
 diff --git a/drivers/peci/controller/Kconfig b/drivers/peci/controller/Kconfig
@@ -66,7 +66,7 @@ new file mode 100644
 index 000000000000..d59008102e24
 --- /dev/null
 +++ b/drivers/peci/controller/peci-gxp.c
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,275 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * HPE GXP PECI controller driver
@@ -274,6 +274,14 @@ index 000000000000..d59008102e24
 +	if (priv->irq < 0)
 +		return priv->irq;
 +
++	/* The IRQ handler uses these, so set them up before requesting it */
++	init_completion(&priv->xfer_complete);
++	spin_lock_init(&priv->lock);
++	priv->status = GXP_PECI_STAT_DONE;
++
++	/* Drop status latched before this boot */
++	writel(readl(priv->base + GXP_PECI_STAT), priv->base + GXP_PECI_STAT);
++
 +	ret = devm_request_irq(&pdev->dev, priv->irq, gxp_peci_irq_handler,
 +			       0, "peci-gxp-irq", priv);
 +	if (ret)
@@ -287,10 +295,6 @@ index 000000000000..d59008102e24
 +					     "failed to get peci supply\n");
 +		priv->peci_supply = NULL;
 +	}
-+
-+	init_completion(&priv->xfer_complete);
-+	spin_lock_init(&priv->lock);
-+	priv->status = GXP_PECI_STAT_DONE;
 +
 +	controller = devm_peci_controller_add(priv->dev, &gxp_peci_ops);
 +	if (IS_ERR(controller))
