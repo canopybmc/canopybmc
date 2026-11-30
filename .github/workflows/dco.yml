@@ -16,8 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check Signed-off-by
-        # TODO: Change back to KineticCafe/actions-dco once PR 224 is merged
-        uses: sinuscosinustan/actions-dco@19416252ba465aabee1b01dfae0ab732b2421a58
+        uses: KineticCafe/actions-dco@v4.0.1
         with:
           # Commits of these bots don't need a sign-off: Dependabot can't sign
           # off, canopybmc-bot (update-openbmc) and github-actions
