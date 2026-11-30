@@ -58,7 +58,7 @@ index 000000000000..d617326a474b
 +#define GXP_VUART_VBRD			0x16
 +
 +/* VSR (Virtual Status Register) event flags */
-+#define GXP_VUART_VSR_INT_EVENT		0x7d
++#define GXP_VUART_VSR_INT_EVENT		0x7f
 +#define GXP_VUART_VSR_RX_DATAVAIL	BIT(0)
 +#define GXP_VUART_VSR_OVERRUN		BIT(1)
 +#define GXP_VUART_VSR_DTR		BIT(2)
