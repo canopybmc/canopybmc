@@ -163,4 +163,19 @@ if get_option('tests').enabled()
         ],
     )
     test('bios_config_service', test_bios_config_service)
+
+    test_health_service = executable(
+        'test_health_service',
+        'test/test_health_service.cpp',
+        test_src_common,
+        dependencies: [
+            gtest_dep,
+            gtest_main_dep,
+            sdbusplus_dep,
+            phosphor_dbus_dep,
+            phosphor_logging_dep,
+            systemd_dep,
+        ],
+    )
+    test('health_service', test_health_service)
 endif
