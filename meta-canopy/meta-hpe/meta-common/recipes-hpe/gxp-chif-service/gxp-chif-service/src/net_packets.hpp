@@ -142,4 +142,18 @@ inline constexpr uint32_t v6OptIpv4Enabled = 0x2;
 inline constexpr uint32_t dhcpv6Stateful = 0x1;
 inline constexpr uint32_t dhcpv6Stateless = 0x2;
 
+inline constexpr uint8_t v6SrcStatic = 0;
+inline constexpr uint8_t v6SrcSlaac = 1;
+inline constexpr uint8_t v6SrcDhcpv6 = 2;
+
+inline constexpr uint8_t v6StatePreferred = 0;
+inline constexpr uint8_t v6StateNone = 0xff;
+inline constexpr uint8_t v6HostPrefix = 128;
+
+inline constexpr uint8_t postDispIpv4 = 0;
+inline constexpr uint8_t postDispIpv6 = 1;
+inline constexpr uint8_t postDispBoth = 2;
+inline constexpr uint8_t postDispHidden = 3;
+inline constexpr uint8_t postDispDisabled = 4;
+
 } // namespace chif
