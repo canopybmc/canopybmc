@@ -11,6 +11,7 @@ reset-out.
 Upstream-Status: Pending
 
 Signed-off-by: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
 ---
  .../bindings/soc/hpe/hpe,gxp-power-ctrl.yaml  | 94 +++++++++++++++++++
  1 file changed, 94 insertions(+)
