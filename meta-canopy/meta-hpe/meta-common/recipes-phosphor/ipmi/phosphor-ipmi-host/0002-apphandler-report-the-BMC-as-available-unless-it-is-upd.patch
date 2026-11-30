@@ -1,0 +1,40 @@
+From 0a84d6e2dfac3c35ced7af645ea3b29621436367 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Mon, 30 Nov 2026 18:00:00 +0100
+Subject: [PATCH] apphandler: report the BMC as available unless it is updating
+
+Get Device ID sets bit 7 of the firmware revision ("device not
+available") whenever CurrentBMCState is not Ready. The IPMI
+specification uses this bit for a firmware update, an SDR update or
+self-initialization. A BMC in the NotReady or Quiesced state still
+answers IPMI commands, but a host that sees the bit may stop talking to
+it.
+
+Set the bit only while the BMC state is UpdateInProgress.
+
+Upstream-Status: Pending
+Change-Id: I06fca528cf81d7a427f3fd88ea5eff4e3438c0a7
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ apphandler.cpp | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/apphandler.cpp b/apphandler.cpp
+index 918fe2c..1024551 100644
+--- a/apphandler.cpp
++++ b/apphandler.cpp
+@@ -204,8 +204,9 @@ bool getCurrentBmcStateWithFallback(ipmi::Context::ptr ctx,
+         return fallbackAvailability;
+     }
+ 
+-    return BMCState::convertBMCStateFromString(state) ==
+-           BMCState::BMCState::Ready;
++    // Report the BMC as unavailable only while a firmware update runs.
++    return BMCState::convertBMCStateFromString(state) !=
++           BMCState::BMCState::UpdateInProgress;
+ }
+ 
+ namespace acpi_state
+-- 
+2.56.0
+
