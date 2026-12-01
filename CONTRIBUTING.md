@@ -48,6 +48,7 @@ Labels are managed in
 | Topic                | `topic/*`                                      | Components, titles, changed recipes            |
 | Type, backport       | `type/*`, `backport/needed`                    | Pull request template checkboxes               |
 | canopy-diag          | `logid-provided`                               | A valid Log ID in the issue                    |
+| FirmwareCI           | `found-by/firmwareci`                          | Issue description mentions FirmwareCI          |
 
 New machines are picked up from `setup` automatically, only their
 `target/<machine>` label needs to be added in gh-provisioning. Components and

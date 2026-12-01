@@ -117,6 +117,12 @@ module.exports = async ({ github, context, core }) => {
     stripMachineNames(machines, fields[rules.FIELDS.components]));
   topics.forEach((t) => add(t, 'affected components'));
   rules.topicsInTitle(stripMachineNames(machines, issue.title)).forEach((t) => add(t, 'title'));
+  // An issue about FirmwareCI names it in the title or the components.
+  // Otherwise a mention in the description usually means a FirmwareCI run
+  // found the bug.
+  if (!wanted.has('topic/ci/firmwareci') && rules.mentionsFirmwareCI(issue.body)) {
+    add('found-by/firmwareci', 'description mentions FirmwareCI');
+  }
   rules.topicsInText(stripMachineNames(machines, issue.body)).forEach((t) => add(t, 'description'));
   if (unmapped.length) {
     notes.push(`No topic matches ${unmapped.map(code).join(', ')}. ` +
