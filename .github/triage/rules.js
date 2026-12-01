@@ -80,8 +80,86 @@ const COMPONENTS = [
   },
   {
     label: 'topic/ci',
-    names: ['firmwareci'],
+    names: [],
     words: ['ci', 'github actions?'],
+  },
+  {
+    label: 'topic/ci/firmwareci',
+    names: [],
+    words: ['firmware ?ci', 'fwci', 'dutctl', 'duts?'],
+  },
+  {
+    label: 'topic/release',
+    names: ['release-notes', 'os-release'],
+    words: ['releases?', 'release notes?', 'release channels?', 'versioning'],
+  },
+  {
+    label: 'topic/firmware-update',
+    names: ['phosphor-software-manager', 'phosphor-bmc-code-mgmt', 'software-manager'],
+    words: ['firmware ?updates?', 'code ?updates?', 'bios ?updates?', 'software ?updates?'],
+  },
+  {
+    label: 'topic/secure-boot',
+    names: ['secure ?boot', 'otptool', 'aspeed-secure-config', 'cptra-imgtool', 'caliptra[\\w-]*'],
+    words: ['signing', 'signatures?', 'otp', 'fuses?', 'root of trust', 'transfer of ownership', 'security state'],
+  },
+  {
+    label: 'topic/flash',
+    names: ['rofs', 'rwfs', 'squashfs', 'ubifs', 'jffs2', 'mtd'],
+    words: ['flash', 'flash layout', 'partitions?', 'spi', 'filesystems?', 'u-boot environment'],
+  },
+  {
+    label: 'topic/console',
+    names: ['obmc-console', 'vuart', 'serial over lan'],
+    words: ['console', 'serial', 'sol', 'uart'],
+  },
+  {
+    label: 'topic/kvm',
+    names: ['obmc-ikvm', 'ikvm', 'kvm', 'virtual media', 'gxp-udc'],
+    words: ['usb gadget', 'udc', 'video', 'vnc'],
+  },
+  {
+    label: 'topic/bios',
+    names: ['bios-config', 'platform-init'],
+    words: ['bios', 'uefi', 'boot order', 'nvram', 'cmos'],
+  },
+  {
+    label: 'topic/inventory',
+    names: ['phosphor-inventory-manager', 'smbios-mdr', 'smbios', 'fru-synthesizer', 'fru-device'],
+    words: ['inventory', 'fru', 'vpd', 'guid', 'uuid', 'asset tag'],
+  },
+  {
+    label: 'topic/storage',
+    names: ['nvmesensor', 'ubm'],
+    words: ['nvme', 'storage', 'drives?', 'backplanes?'],
+  },
+  {
+    label: 'topic/logging',
+    names: [
+      'phosphor-logging', 'sel-logger', 'rsyslog', 'phosphor-debug-collector',
+      'phosphor-health-monitor', 'canopy-diag', 'ramoops', 'pstore',
+    ],
+    words: ['sel', 'logs?', 'logging', 'event logs?', 'dumps?', 'journal', 'health monitor(?:ing)?'],
+  },
+  {
+    label: 'topic/user-management',
+    names: ['phosphor-user-manager', 'libpwquality'],
+    words: ['users?', 'user management', 'accounts?', 'passwords?', 'privileges?', 'ldap', 'authentication'],
+  },
+  {
+    label: 'topic/leds',
+    names: ['phosphor-led-manager', 'phosphor-multi-gpio-monitor'],
+    words: ['leds?', 'led groups?', 'uid', 'buttons?', 'identify'],
+  },
+  {
+    label: 'topic/performance',
+    names: [],
+    words: ['performance', 'boot ?time', 'start-?up time', 'optimi[sz](?:e[sd]?|ations?)', 'memory usage', 'cpu usage'],
+  },
+  {
+    label: 'topic/hpe/chif',
+    names: ['chif', 'gxp-chif-service', 'gxp-chif-svc', 'chif-svc', 'platdef', 'ev storage'],
+    words: [],
   },
   {
     label: 'topic/docs',
