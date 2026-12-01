@@ -54,8 +54,9 @@ function topicsForFile(file) {
   const topics = rules.topicsInPath(file);
   if (file.startsWith('.github/')) topics.push('topic/ci');
   if (/^\.github\/(?:workflows|actions)\//.test(file)) topics.push('github_actions');
-  if (file.startsWith('.firmwareci/')) topics.push('topic/ci');
+  if (file.startsWith('.firmwareci/')) topics.push('topic/ci/firmwareci');
   if (/^(?:doc\/|release-notes\/)|(?:^|\/)README\.md$/.test(file)) topics.push('topic/docs');
+  if (/^(?:release-notes\/|\.github\/workflows\/release-)/.test(file)) topics.push('topic/release');
   if (BUILD_FILES.includes(file) || /^meta-[^/]+\/(?:.*\/)?conf\//.test(file)) topics.push('topic/build');
   return topics;
 }
