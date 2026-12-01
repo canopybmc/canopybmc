@@ -13,6 +13,7 @@ pre-stage:
       device: "[[attributes.Device]]"
       command: power-cycle-usb
 
+  # Most flashes take 3 to 6 min, but some take 11 min and still succeed.
   - cmd: dutctl
     name: Flash Image
     parameters:
@@ -21,7 +22,7 @@ pre-stage:
       command: flash
       args: ["write", "[[input.firmware]]"]
     options:
-      timeout: 10m0s
+      timeout: 15m0s
 
   - cmd: dutctl
     name: Power on DUT
