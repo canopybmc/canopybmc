@@ -266,6 +266,10 @@ function topicsInComponents(value) {
   return { topics: [...topics], unmapped };
 }
 
+function mentionsFirmwareCI(text) {
+  return wordRegex(['firmware ?ci', 'fwci']).test(text || '');
+}
+
 // Matches only the part of the path from the recipes-* directory on.
 // Otherwise layer names like meta-kommando-ipmi-card would match topics.
 function topicsInPath(path) {
@@ -285,5 +289,6 @@ module.exports = {
   topicsInText,
   topicsInTitle,
   topicsInComponents,
+  mentionsFirmwareCI,
   topicsInPath,
 };
