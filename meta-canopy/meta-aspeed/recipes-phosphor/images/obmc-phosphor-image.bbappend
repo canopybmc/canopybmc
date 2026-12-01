@@ -1,6 +1,6 @@
-IMAGE_CLASSES:append:ast2700-a1-dcscm = " image_types_phosphor_aspeed_g7"
+IMAGE_CLASSES:append:dcscm = " image_types_phosphor_aspeed_g7"
 
-IMAGE_FEATURES:remove:ast2700-a1-dcscm = " \
+IMAGE_FEATURES:remove:dcscm = " \
     obmc-chassis-mgmt \
     obmc-chassis-state-mgmt \
     obmc-console \

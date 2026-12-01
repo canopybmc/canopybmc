@@ -2,8 +2,8 @@ Common targets are:
 
      obmc-phosphor-image: Includes OpenBMC Phosphor userspace and Web UI
 
-The AST2700 A1 DC-SCM is a development target and is not meant for
-production use. It is built with ASPEED's public test keys and without
+The AST2700 DC-SCM machines are development targets and are not meant for
+production use. They are built with ASPEED's public test keys and without
 secure boot.
 
-See doc/board-aspeed_ast2700_a1_dcscm.md for the AST2700 A1 DC-SCM.
+See doc/board-aspeed_ast2700_dcscm.md for the AST2700 A1 and A2 DC-SCM.
