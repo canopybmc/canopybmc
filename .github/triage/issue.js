@@ -14,7 +14,7 @@
 'use strict';
 
 const rules = require('./rules');
-const { listMachines, machineLabel } = require('./machines');
+const { listMachines, machineLabel, machineNameRegex, stripMachineNames } = require('./machines');
 const gh = require('./github');
 
 const MARKER = '<!-- canopybmc-triage -->';
@@ -57,7 +57,7 @@ module.exports = async ({ github, context, core }) => {
     // Without a form, look for machine names in the title and body.
     const text = `${issue.title}\n${issue.body || ''}`;
     for (const name of machineNames) {
-      if (new RegExp(`(?<![\\w-])${name}(?![\\w-])`, 'i').test(text)) {
+      if (machineNameRegex(name).test(text)) {
         add(machineLabel(name), `\`${name}\` is mentioned`);
       }
     }
@@ -111,14 +111,13 @@ module.exports = async ({ github, context, core }) => {
   }
 
   // Components and topics
-  const { topics, unmapped } = rules.topicsInComponents(fields[rules.FIELDS.components]);
-  topics.forEach((t) => add(t, 'affected components'));
-  rules.topicsInTitle(issue.title).forEach((t) => add(t, 'title'));
   // Remove machine names first. Otherwise kommando-ipmi-card would match
   // topic/ipmi.
-  let body = issue.body || '';
-  machineNames.forEach((n) => { body = body.split(n).join(''); });
-  rules.topicsInText(body).forEach((t) => add(t, 'description'));
+  const { topics, unmapped } = rules.topicsInComponents(
+    stripMachineNames(machines, fields[rules.FIELDS.components]));
+  topics.forEach((t) => add(t, 'affected components'));
+  rules.topicsInTitle(stripMachineNames(machines, issue.title)).forEach((t) => add(t, 'title'));
+  rules.topicsInText(stripMachineNames(machines, issue.body)).forEach((t) => add(t, 'description'));
   if (unmapped.length) {
     notes.push(`No topic matches ${unmapped.map(code).join(', ')}. ` +
       'If one fits, add a mapping to `.github/triage/rules.js`.');
