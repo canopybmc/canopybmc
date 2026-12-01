@@ -13,7 +13,7 @@
 'use strict';
 
 const rules = require('./rules');
-const { listMachines, machineLabel, vendorLabel, firmwareciMachine } = require('./machines');
+const { listMachines, machineLabel, vendorLabel, firmwareciMachine, stripMachineNames } = require('./machines');
 const gh = require('./github');
 
 // Checkboxes of .github/pull_request_template.md
@@ -87,9 +87,7 @@ module.exports = async ({ github, context, core }) => {
   // Title, e.g. "meta-hpe: u-boot: update to 2026.10"
   // Remove machine names first. Otherwise kommando-ipmi-card would match
   // topic/ipmi.
-  let title = pr.title;
-  machines.forEach((m) => { title = title.split(m.name).join(''); });
-  rules.topicsInTitle(title).forEach((l) => wanted.add(l));
+  rules.topicsInTitle(stripMachineNames(machines, pr.title)).forEach((l) => wanted.add(l));
 
   // Pull request template
   for (const [text, labels] of Object.entries(CHECKBOXES)) {

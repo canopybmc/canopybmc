@@ -24,6 +24,26 @@ const FIRMWARECI_ALIASES = {
   'asus-kommando-card': 'kommando-ipmi-card',
 };
 
+// Other ways people write a machine name, as regular expression sources.
+// Spaces match any separator.
+const NAME_ALIASES = {
+  'kommando-ipmi-card': ['kommando ipmi (?:pcie? )?card'],
+};
+
+// Matches a machine name case-insensitively with any separator, e.g.
+// kommando-ipmi-card, "Kommando IPMI card" or "Kommando IPMI PCIe card".
+function machineNameRegex(name, flags = 'i') {
+  const sources = [name.split('-').join(' '), ...(NAME_ALIASES[name] || [])]
+    .map((s) => s.split(' ').join('[-_\\s]+'));
+  return new RegExp(`(?<![\\w-])(?:${sources.join('|')})(?![\\w-])`, flags);
+}
+
+// Removes machine names from text before topic matching. Otherwise
+// kommando-ipmi-card would match topic/ipmi.
+function stripMachineNames(machines, text) {
+  return machines.reduce((t, m) => t.replace(machineNameRegex(m.name, 'gi'), ' '), text || '');
+}
+
 function findMachineConfs(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -100,4 +120,11 @@ function firmwareciMachine(machines, dirName) {
   return machines.find((m) => name === m.name || name.startsWith(`${m.name}-`)) || null;
 }
 
-module.exports = { listMachines, machineLabel, vendorLabel, firmwareciMachine };
+module.exports = {
+  listMachines,
+  machineLabel,
+  vendorLabel,
+  firmwareciMachine,
+  machineNameRegex,
+  stripMachineNames,
+};
