@@ -46,6 +46,7 @@ Labels are managed in
 | Target               | `target/<machine>`, `target/<vendor>/all`      | Machines known to `setup`, changed layers      |
 | Release              | `release/rolling`, `release/<version>`         | Issue version, pull request base branch        |
 | Topic                | `topic/*`                                      | Components, titles, changed recipes            |
+| Upstream             | `upstream/aspeed-sdk`, `upstream/zephyr`       | Changed files below `vendor/`                  |
 | Type, backport       | `type/*`, `backport/needed`                    | Pull request template checkboxes               |
 | canopy-diag          | `logid-provided`                               | A valid Log ID in the issue                    |
 | FirmwareCI           | `found-by/firmwareci`                          | Issue description mentions FirmwareCI          |
