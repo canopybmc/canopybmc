@@ -1,0 +1,8 @@
+{
+    "leds": [
+        {
+            "group": "bmc_booted",
+            "members": []
+        }
+    ]
+}
