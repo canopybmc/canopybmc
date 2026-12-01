@@ -14,6 +14,7 @@ Fixes #
 - [ ] Regression fix
 - [ ] New feature
 - [ ] Hardware enablement
+- [ ] Refactoring or clean-up
 - [ ] CI or tooling
 - [ ] Documentation
 - [ ] Needs a backport to a stable release

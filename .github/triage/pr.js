@@ -22,6 +22,7 @@ const CHECKBOXES = {
   'Regression fix': ['type/bug', 'type/regression'],
   'New feature': ['type/feature'],
   'Hardware enablement': ['type/hardware-enablement'],
+  'Refactoring or clean-up': ['type/maintenance'],
   'CI or tooling': ['topic/ci'],
   'Documentation': ['topic/docs'],
   'Needs a backport': ['backport/needed'],
