@@ -29,6 +29,17 @@ const CHECKBOXES = {
 
 const BUILD_FILES = ['openbmc', 'setup', 'Taskfile.yml', '.gitmodules', '.templateconf', 'oe-init-build-env'];
 
+// Vendored layers below vendor/ and the labels for changes to them.
+const VENDORED = {
+  'vendor/meta-aspeed-sdk': ['target/aspeed/all', 'upstream/aspeed-sdk'],
+  'vendor/meta-zephyr': ['target/aspeed/all', 'upstream/zephyr'],
+};
+
+function vendoredLabels(file) {
+  const dir = Object.keys(VENDORED).find((d) => file === d || file.startsWith(`${d}/`));
+  return dir ? VENDORED[dir] : [];
+}
+
 function targetsForFile(machines, file) {
   const fwci = file.match(/^\.firmwareci\/(?:workflows|duts)\/([^/]+)\//);
   if (fwci) {
@@ -57,7 +68,7 @@ function topicsForFile(file) {
   if (file.startsWith('.firmwareci/')) topics.push('topic/ci/firmwareci');
   if (/^(?:doc\/|release-notes\/)|(?:^|\/)README\.md$/.test(file)) topics.push('topic/docs');
   if (/^(?:release-notes\/|\.github\/workflows\/release-)/.test(file)) topics.push('topic/release');
-  if (BUILD_FILES.includes(file) || /^meta-[^/]+\/(?:.*\/)?conf\//.test(file)) topics.push('topic/build');
+  if (BUILD_FILES.includes(file) || /^(?:vendor\/)?meta-[^/]+\/(?:.*\/)?conf\//.test(file)) topics.push('topic/build');
   return topics;
 }
 
@@ -75,6 +86,7 @@ module.exports = async ({ github, context, core }) => {
   for (const { filename } of files) {
     targetsForFile(machines, filename).forEach((l) => wanted.add(l));
     topicsForFile(filename).forEach((l) => wanted.add(l));
+    vendoredLabels(filename).forEach((l) => wanted.add(l));
   }
 
   // Release
