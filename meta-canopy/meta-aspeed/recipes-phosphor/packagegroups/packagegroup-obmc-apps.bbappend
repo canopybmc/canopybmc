@@ -1,4 +1,4 @@
-PACKAGES:remove:ast2700-a1-dcscm = " \
+PACKAGES:remove:dcscm = " \
     ${PN}-chassis-state-mgmt \
     ${PN}-console \
     ${PN}-fan-control \

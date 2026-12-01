@@ -30,4 +30,4 @@ SRC_URI += " \
 "
 
 # The SDK U-Boot and kernel enable the Airoha AN8801 PHY driver too.
-SRC_URI:append:ast2700-a1-dcscm = " file://ast2700-a1-dcscm.cfg"
+SRC_URI:append:dcscm = " file://dcscm.cfg"

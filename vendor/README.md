@@ -1,14 +1,15 @@
 # Vendored layers
 
-Layers used by the AST2700 A1 DC-SCM machine that are not part of the
+Layers used by the AST2700 DC-SCM machines that are not part of the
 `openbmc` submodule. Upstream OpenBMC has no AST2700 kernel defconfig or
 BootMCU firmware recipe, and the AST2700 support under review there targets
-A2 only, so the A1 boot chain comes from the ASPEED SDK. U-Boot is the
-exception: the machine builds `openbmc/u-boot` from `meta-canopy/meta-aspeed`.
+A2 only. The A1 and A2 machines share one layer, so both boot chains come from
+the ASPEED SDK. U-Boot is the exception: the machines build `openbmc/u-boot`
+from `meta-canopy/meta-aspeed`.
 
 ## meta-aspeed-sdk
 
-AST2700 A1 subset of the ASPEED OpenBMC SDK.
+AST2700 A1 and A2 subset of the ASPEED OpenBMC SDK.
 
 - Source: https://github.com/AspeedTech-BMC/openbmc
 - Commit: `6d993fae68f08115aff41e125a2c07b4bcece256` (SDK v11.04)
@@ -18,9 +19,9 @@ Files are only ever deleted from the SDK subtree, never edited, so that a later
 re-sync stays a mechanical diff. Canopy changes go into `meta-canopy/meta-aspeed`,
 which also overrides what kept SDK files pull in:
 
-- `aspeed-sdk.inc` selects the SDK U-Boot and fw-utils, so the machine selects
+- `aspeed-sdk.inc` selects the SDK U-Boot and fw-utils, so the machines select
   `u-boot-aspeed` and `libubootenv` instead.
-- `aspeed-sdk.inc` adds runqemu support, which the machine removes so the image
+- `aspeed-sdk.inc` adds runqemu support, which the machines remove so the image
   doesn't build QEMU.
 - `aspeed-secure-config.bb` installs the deleted AST2600 and AST2705 keys, so a
   bbappend replaces its `do_install` to install only the AST2700 ones. Check
@@ -38,7 +39,7 @@ Removed:
   linux-aspeed 5.15, 6.6 and 6.12.
 - U-Boot: the 2019.04 and 2023.10 recipes, fw-utils, their appends and
   environment files.
-- Providers not selected for A1: the bootmcu-spl recipe and its RISC-V
+- Providers neither machine selects: the bootmcu-spl recipe and its RISC-V
   toolchain, the prebuilt `ssp` and `tsp` recipes, FreeRTOS SSP/TSP and the
   Ibex firmware.
 - Secure boot, iROT and AST27x5 support: secure-mode includes, socsec,
