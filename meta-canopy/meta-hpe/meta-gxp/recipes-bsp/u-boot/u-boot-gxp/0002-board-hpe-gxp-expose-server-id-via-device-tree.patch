@@ -1,0 +1,35 @@
+From cc5a61cacf15b700bae0d61985ecc8d5b25788f7 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Thu, 15 Oct 2026 21:57:42 +0200
+Subject: [PATCH] board: hpe: gxp: expose server id via device tree
+
+Some HPE-specific applications require the server id which is only
+available via a register read.
+Although it is a u16, the device tree spec only allows either u32 or
+u64, thus expose it as u32.
+
+Upstream-Status: Backport [u-boot/main cc5a61cacf15b700bae0d61985ecc8d5b25788f7]
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ board/hpe/gxp/gxp_board.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/board/hpe/gxp/gxp_board.c b/board/hpe/gxp/gxp_board.c
+index 032554649b2..b7c9499eac3 100644
+--- a/board/hpe/gxp/gxp_board.c
++++ b/board/hpe/gxp/gxp_board.c
+@@ -92,6 +92,11 @@ int ft_board_setup(void *blob, struct bd_info *bd)
+ 	char str[64];
+ 	int ret;
+ 
++	ret = fdt_setprop_u32(blob, 0, "hpe,server-id", gxp_get_server_id());
++	if (ret < 0)
++		printf("WARNING: could not set server id property: %s\n",
++		       fdt_strerror(ret));
++
+ 	ret = sysinfo_get(&dev);
+ 	if (ret)
+ 		goto skip_sysinfo;
+-- 
+2.56.0
+
