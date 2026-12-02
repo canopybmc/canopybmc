@@ -1,0 +1,6 @@
+[wrap-git]
+url = https://github.com/NVIDIA/stdexec.git
+revision = HEAD
+
+[provide]
+stdexec = stdexec_dep
