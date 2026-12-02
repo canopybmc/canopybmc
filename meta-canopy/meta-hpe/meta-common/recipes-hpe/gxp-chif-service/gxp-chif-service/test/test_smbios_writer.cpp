@@ -3,11 +3,11 @@
 
 #include "../src/smbios_writer.hpp"
 
-#include <gtest/gtest.h>
-
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+
+#include <gtest/gtest.h>
 
 using namespace chif;
 
@@ -37,9 +37,10 @@ class SmbiosWriterTest : public ::testing::Test
         // Minimal Type 1: 4-byte header (type, length, handle) +
         // enough data to be valid + double-null string terminator
         std::vector<uint8_t> rec = {
-            0x01,       // type = 1 (System Information)
-            0x1B,       // length = 27 (min for type 1 v2.4)
-            0x01, 0x00, // handle = 0x0001
+            0x01, // type = 1 (System Information)
+            0x1B, // length = 27 (min for type 1 v2.4)
+            0x01,
+            0x00, // handle = 0x0001
         };
         // Fill formatted area with zeros to reach length
         rec.resize(0x1B, 0x00);
@@ -57,9 +58,10 @@ class SmbiosWriterTest : public ::testing::Test
     static std::vector<uint8_t> makeType17Record()
     {
         std::vector<uint8_t> rec = {
-            0x11,       // type = 17 (Memory Device)
-            0x54,       // length = 84 (v3.3+)
-            0x11, 0x00, // handle = 0x0011
+            0x11, // type = 17 (Memory Device)
+            0x54, // length = 84 (v3.3+)
+            0x11,
+            0x00, // handle = 0x0011
         };
         rec.resize(0x54, 0x00);
         // String: part number
@@ -84,9 +86,8 @@ class SmbiosWriterTest : public ::testing::Test
         for (const auto& rec : records)
         {
             uint16_t size = static_cast<uint16_t>(rec.size());
-            blob.insert(
-                blob.end(), reinterpret_cast<const uint8_t*>(&size),
-                reinterpret_cast<const uint8_t*>(&size) + sizeof(size));
+            blob.insert(blob.end(), reinterpret_cast<const uint8_t*>(&size),
+                        reinterpret_cast<const uint8_t*>(&size) + sizeof(size));
             blob.insert(blob.end(), rec.begin(), rec.end());
         }
         return blob;
@@ -120,8 +121,8 @@ TEST_F(SmbiosWriterTest, SingleRecord)
                               std::istreambuf_iterator<char>());
 
     // File = MDR header (10) + SMBIOS 3.0 EP (24) + record data
-    ASSERT_EQ(data.size(), sizeof(MdrHeader) + sizeof(Smbios3EntryPoint) +
-                               rec.size());
+    ASSERT_EQ(data.size(),
+              sizeof(MdrHeader) + sizeof(Smbios3EntryPoint) + rec.size());
 }
 
 TEST_F(SmbiosWriterTest, MdrHeaderFields)

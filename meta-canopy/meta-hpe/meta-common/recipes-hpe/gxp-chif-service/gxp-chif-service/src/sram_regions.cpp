@@ -242,8 +242,8 @@ std::optional<SramRegion> claimSramRegion(int fd, uint32_t tag, size_t size)
         return std::nullopt;
     }
 
-    entries->push_back({tag, static_cast<uint32_t>(offset),
-                        static_cast<uint32_t>(size)});
+    entries->push_back(
+        {tag, static_cast<uint32_t>(offset), static_cast<uint32_t>(size)});
     if (!writeTable(fd, *entries))
     {
         lg2::error("SRAM: failed to write the region table");

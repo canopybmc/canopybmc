@@ -23,8 +23,8 @@ class MockChannel : public Channel
     }
 
     // Build and enqueue a CHIF packet with the given header fields and payload.
-    void enqueuePacket(uint16_t command, uint8_t serviceId,
-                       uint16_t sequence, std::span<const uint8_t> payload)
+    void enqueuePacket(uint16_t command, uint8_t serviceId, uint16_t sequence,
+                       std::span<const uint8_t> payload)
     {
         std::vector<uint8_t> pkt(sizeof(ChifPktHeader) + payload.size());
         ChifPktHeader hdr{};
@@ -46,8 +46,7 @@ class MockChannel : public Channel
     void enqueuePacket(uint16_t command, uint8_t serviceId,
                        uint16_t sequence = 1)
     {
-        enqueuePacket(command, serviceId, sequence,
-                      std::span<const uint8_t>{});
+        enqueuePacket(command, serviceId, sequence, std::span<const uint8_t>{});
     }
 
     ssize_t read(std::span<uint8_t> buf) override

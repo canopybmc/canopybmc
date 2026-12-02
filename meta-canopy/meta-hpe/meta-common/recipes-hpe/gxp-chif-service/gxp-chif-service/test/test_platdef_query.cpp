@@ -3,11 +3,11 @@
 
 #include "../src/platdef_query.hpp"
 
-#include <gtest/gtest.h>
-
 #include <cstring>
 #include <memory>
 #include <vector>
+
+#include <gtest/gtest.h>
 
 using namespace chif;
 
@@ -195,7 +195,6 @@ TEST_F(PlatDefQueryTest, OtherOpsReportNoMoreRecords)
 
     queryPlatDef(platDef, *req, *rsp);
 
-    EXPECT_EQ(rsp->errorCode,
-              static_cast<uint32_t>(PlatDefRc::noMoreRecords));
+    EXPECT_EQ(rsp->errorCode, static_cast<uint32_t>(PlatDefRc::noMoreRecords));
     EXPECT_EQ(rsp->op, 0x07);
 }
