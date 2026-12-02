@@ -14,7 +14,7 @@
 namespace chif
 {
 
-// Internal UEFI packed structures — not exposed in the header.
+// Internal UEFI packed structures, not exposed in the header.
 #pragma pack(push, 1)
 
 struct EfiFvHeader
@@ -107,7 +107,7 @@ std::vector<uint8_t> extractFfsFile(std::istream& rom, size_t romSize,
             continue;
         }
 
-        // Valid FV — compute step from fvLength, aligned up to 64k
+        // Valid FV. Compute the step from fvLength, aligned up to 64k.
         auto fvLen = static_cast<size_t>(fvHdr.fvLength);
         if (fvLen & 0xFFFF)
         {

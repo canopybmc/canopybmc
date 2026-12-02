@@ -405,7 +405,7 @@ bool EvStorage::set(const std::string& name, std::span<const uint8_t> data)
         return false;
     }
 
-    // Check if entry already exists — update in place
+    // An existing entry is updated in place.
     auto it = std::find_if(entries_.begin(), entries_.end(),
                            [&](const EvEntry& e) { return e.name == name; });
     if (it != entries_.end())
@@ -426,7 +426,7 @@ bool EvStorage::set(const std::string& name, std::span<const uint8_t> data)
         return saveAndNotify(name);
     }
 
-    // New entry — check space
+    // Check that a new entry fits the file limit.
     size_t needed = entryOverhead + data.size();
     if (serializedSize() + needed > maxEvFileSize)
     {

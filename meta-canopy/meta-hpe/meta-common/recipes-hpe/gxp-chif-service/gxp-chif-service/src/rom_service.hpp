@@ -19,15 +19,15 @@ inline constexpr uint16_t romCmdPowerData = 0x0006;
 inline constexpr uint16_t romCmdThermal = 0x0007;
 inline constexpr uint16_t romCmdBlob = 0x000C;
 
-// ROM service handler — processes SMBIOS data from BIOS.
+// ROM service handler: processes SMBIOS data from the BIOS.
 //
 // Protocol flow (matching HPE reference behavior):
-//   1. Host sends cmd 0x03 (begin) — we respond with header-only (8B, no
-//      response bit), then clear accumulated records
-//   2. Host sends cmd 0x04 (record) or 0x0C (blob) — we append data and
-//      respond with header-only (8B, no response bit)
-//   3. Host sends cmd 0x05 (end) — we respond with header-only (8B),
-//      then finalize and trigger smbios-mdr
+//   1. Host sends cmd 0x03 (begin). We respond with header-only (8B,
+//      no response bit), then clear accumulated records.
+//   2. Host sends cmd 0x04 (record) or 0x0C (blob). We append data and
+//      respond with header-only (8B, no response bit).
+//   3. Host sends cmd 0x05 (end). We respond with header-only (8B),
+//      then finalize and trigger smbios-mdr.
 //
 // Key differences from standard CHIF responses:
 //   - ROM responses do NOT set the response bit (0x8000) in the command field

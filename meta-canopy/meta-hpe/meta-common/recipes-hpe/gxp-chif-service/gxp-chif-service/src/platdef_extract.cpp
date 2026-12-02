@@ -85,7 +85,7 @@ struct PlatDefTableData
 
 static constexpr uint16_t tableDataFlagZLib = 0x0010;
 
-// I2C mux control — CPLD variant (muxType == 1)
+// I2C mux control: CPLD variant (muxType == 1)
 struct PlatDefI2CMuxCpld
 {
     uint8_t muxType;
@@ -230,8 +230,8 @@ std::span<const uint8_t> selectPlatDefBundle(std::span<const uint8_t> raw,
                 raw.data() + offset + sizeof(PlatDefBundleHeader)),
             bundle->count);
 
-        // Without a platform ID the only safe choice is a bundle that is the
-        // sole one in the blob, i.e. built for a single platform.
+        // Without a platform ID the only safe choice is a blob that holds
+        // a single bundle, built for one platform.
         bool match =
             platformId
                 ? std::ranges::find(ids, *platformId) != ids.end()
@@ -433,7 +433,7 @@ std::vector<uint8_t> extractPlatDef(std::optional<uint16_t> platformId)
 }
 
 // ---------------------------------------------------------------------------
-// PlatDef record parser — extract I2C segment→CPLD mappings
+// PlatDef record parser: extracts the I2C segment to CPLD mux mappings
 //
 // Records are walked using hdr.size * 16 as the stride (each record's
 // size field is in units of 16 bytes). We only parse RecordType_I2CEngine
@@ -543,11 +543,11 @@ std::unordered_map<uint8_t, I2cSegmentMapping>
 
 // ---------------------------------------------------------------------------
 // Combine PlatDef segment data with sysfs i2cmux topology to build the
-// final segment→kernel bus mapping.
+// final segment to kernel bus mapping.
 //
-// PlatDef gives us: segment → (cpldRegister, channelValue)
-// sysfs gives us:   (muxIndex, channelNumber) → kernelBus
-// Correlation:      muxIndex = cpldRegister - cpldRegisterBase
+// PlatDef maps each segment to a CPLD register and channel value.
+// sysfs maps a mux index and channel number to a kernel bus.
+// Correlation: muxIndex = cpldRegister - cpldRegisterBase
 // ---------------------------------------------------------------------------
 
 // GXP AHB bus path where i2cmux devices appear in sysfs
@@ -557,8 +557,8 @@ static constexpr auto ahbSysfsPath = "/sys/devices/platform/ahb@80000000";
 // base + N. Derived from the device tree mux-reg-masks property.
 static constexpr uint8_t cpldRegisterBase = 0x84;
 
-// Scan sysfs for i2cmux channel→bus mappings.
-// Key: (muxIndex << 8) | channelNumber — valid for channelNumber < 256.
+// Scan sysfs for i2cmux channel to bus mappings.
+// Key: (muxIndex << 8) | channelNumber, valid for channelNumber < 256.
 static std::unordered_map<uint16_t, int> scanMuxTopology()
 {
     std::unordered_map<uint16_t, int> result;

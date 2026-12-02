@@ -33,7 +33,7 @@ struct EvEntry
 };
 
 // ---------------------------------------------------------------------------
-// EvStorage — persistent key-value store for BIOS environment variables.
+// EvStorage: persistent key-value store for BIOS environment variables.
 //
 // Image format (little-endian):
 //   [4B magic "EVS1"][4B count]
