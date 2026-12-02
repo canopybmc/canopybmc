@@ -26,6 +26,7 @@
 #include <memory>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -33,7 +34,7 @@ constexpr auto chifDevice = "/dev/chif24";
 constexpr auto dbusName = "xyz.openbmc_project.GxpChif";
 constexpr auto inventoryPathPrefix = "/xyz/openbmc_project/inventory/";
 
-std::unordered_map<uint8_t, int> loadSegmentBusMap(sdbusplus::bus_t& bus)
+std::vector<uint8_t> loadPlatDef(sdbusplus::bus_t& bus)
 {
     auto platformId = chif::readPlatformId(bus);
     if (!platformId)
@@ -41,13 +42,23 @@ std::unordered_map<uint8_t, int> loadSegmentBusMap(sdbusplus::bus_t& bus)
         return {};
     }
 
-    auto platDefBlob = chif::extractPlatDef(platformId);
-    if (platDefBlob.empty())
+    return chif::extractPlatDef(platformId);
+}
+
+// Returns true once the PlatDef and the segment map are in place.
+bool installPlatDef(sdbusplus::bus_t& bus, chif::SmifService& smif)
+{
+    auto platDef = loadPlatDef(bus);
+    if (platDef.empty())
     {
-        return {};
+        return false;
     }
 
-    return chif::buildSegmentBusMap(chif::parseI2cSegments(platDefBlob));
+    auto map = chif::buildSegmentBusMap(chif::parseI2cSegments(platDef));
+    bool complete = !map.empty();
+    smif.setSegmentBusMap(std::move(map));
+    smif.setPlatDef(std::move(platDef));
+    return complete;
 }
 
 int onTerminate(sd_event_source* source, const struct signalfd_siginfo* /*si*/,
@@ -137,11 +148,9 @@ int main()
     chif::ChifDaemon daemon(std::move(channel));
     daemon.registerHandler(
         std::make_unique<chif::RomService>(smbiosWriter, &mdrBridge));
-    auto segmentBusMap = loadSegmentBusMap(bus);
-    bool segmentMapLoaded = !segmentBusMap.empty();
-    auto smifService = std::make_unique<chif::SmifService>(
-        &bus, &evStorage, std::move(segmentBusMap));
+    auto smifService = std::make_unique<chif::SmifService>(&bus, &evStorage);
     auto* smif = smifService.get();
+    bool platDefLoaded = installPlatDef(bus, *smif);
     daemon.registerHandler(std::move(smifService));
     daemon.registerHandler(std::make_unique<chif::HealthService>());
 
@@ -149,16 +158,10 @@ int main()
         bus,
         sdbusplus::bus::match::rules::interfacesAdded() +
             sdbusplus::bus::match::rules::argNpath(0, inventoryPathPrefix),
-        [&bus, smif, &segmentMapLoaded](sdbusplus::message_t&) {
-            if (segmentMapLoaded)
+        [&bus, smif, &platDefLoaded](sdbusplus::message_t&) {
+            if (!platDefLoaded)
             {
-                return;
-            }
-            auto map = loadSegmentBusMap(bus);
-            if (!map.empty())
-            {
-                smif->setSegmentBusMap(std::move(map));
-                segmentMapLoaded = true;
+                platDefLoaded = installPlatDef(bus, *smif);
             }
         });
 
