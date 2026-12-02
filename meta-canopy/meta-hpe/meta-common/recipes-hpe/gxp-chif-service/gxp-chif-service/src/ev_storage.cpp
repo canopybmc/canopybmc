@@ -71,8 +71,7 @@ int EvStorage::load()
         fileEntries = parse(*file);
         if (!fileEntries)
         {
-            lg2::error("EV storage: {PATH} is corrupt", "PATH",
-                       path_.string());
+            lg2::error("EV storage: {PATH} is corrupt", "PATH", path_.string());
         }
     }
 
@@ -123,8 +122,8 @@ int EvStorage::load()
     return 0;
 }
 
-std::optional<std::vector<EvEntry>>
-    EvStorage::parse(std::span<const uint8_t> image)
+std::optional<std::vector<EvEntry>> EvStorage::parse(
+    std::span<const uint8_t> image)
 {
     if (image.size() < headerSize)
     {
@@ -296,8 +295,8 @@ bool EvStorage::saveSram(std::span<const uint8_t> image)
     std::memcpy(buf.data() + slotCrcOffset, &crc, sizeof(crc));
     std::ranges::copy(image, buf.begin() + slotHeaderSize);
 
-    off_t base =
-        *sramBase_ + static_cast<off_t>(sramNextSlot_ * evSramSlotSize);
+    off_t base = *sramBase_ +
+                 static_cast<off_t>(sramNextSlot_ * evSramSlotSize);
     bool ok = pwriteAll(fd, buf, base);
     close(fd);
     if (!ok)
@@ -321,8 +320,7 @@ std::optional<std::vector<uint8_t>> EvStorage::readFile() const
     std::vector<uint8_t> image((std::istreambuf_iterator<char>(file)), {});
     if (file.bad())
     {
-        lg2::error("EV storage: failed to read {PATH}", "PATH",
-                   path_.string());
+        lg2::error("EV storage: failed to read {PATH}", "PATH", path_.string());
         return std::nullopt;
     }
     return image;
@@ -363,9 +361,9 @@ bool EvStorage::saveFile(std::span<const uint8_t> image)
         return false;
     }
 
-    int dirFd = open(path_.parent_path().empty() ? "."
-                                                 : path_.parent_path().c_str(),
-                     O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int dirFd =
+        open(path_.parent_path().empty() ? "." : path_.parent_path().c_str(),
+             O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dirFd >= 0)
     {
         fsync(dirFd);

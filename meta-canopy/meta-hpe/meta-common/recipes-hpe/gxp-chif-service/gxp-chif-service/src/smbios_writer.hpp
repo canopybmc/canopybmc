@@ -51,8 +51,7 @@ class SmbiosWriter
 {
   public:
     // Directory where smbios files live (default: /var/lib/smbios/)
-    explicit SmbiosWriter(
-        std::filesystem::path dir = "/var/lib/smbios");
+    explicit SmbiosWriter(std::filesystem::path dir = "/var/lib/smbios");
 
     // Begin a new SMBIOS session and clear any accumulated records.
     void begin();

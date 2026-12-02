@@ -63,7 +63,9 @@ static constexpr uint8_t efiSectionGuidDefined = 0x02;
 
 // EFI FFS2 file system GUID: {8C8CE578-8A3D-4F1C-9935-896185C32DD3}
 static constexpr EfiGuid ffs2Guid = {
-    0x8C8CE578, 0x8A3D, 0x4F1C,
+    0x8C8CE578,
+    0x8A3D,
+    0x4F1C,
     {0x99, 0x35, 0x89, 0x61, 0x85, 0xC3, 0x2D, 0xD3}};
 
 static bool guidEqual(const EfiGuid& a, const EfiGuid& b)
@@ -74,7 +76,9 @@ static bool guidEqual(const EfiGuid& a, const EfiGuid& b)
 static bool guidIsAllFf(const EfiGuid& g)
 {
     static constexpr EfiGuid allFf = {
-        0xFFFFFFFF, 0xFFFF, 0xFFFF,
+        0xFFFFFFFF,
+        0xFFFF,
+        0xFFFF,
         {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}};
     return guidEqual(g, allFf);
 }
@@ -87,8 +91,8 @@ static uint32_t ffsFileSize(const EfiFfsFileHeader& hdr)
 }
 
 std::vector<uint8_t> extractFfsFile(std::istream& rom, size_t romSize,
-                                     const EfiGuid& fvGuid,
-                                     const EfiGuid& fileGuid)
+                                    const EfiGuid& fvGuid,
+                                    const EfiGuid& fileGuid)
 {
     size_t fvOffset = 0;
     while (fvOffset + sizeof(EfiFvHeader) < romSize)
@@ -147,12 +151,12 @@ std::vector<uint8_t> extractFfsFile(std::istream& rom, size_t romSize,
             continue;
         }
 
-        lg2::info("UEFI FV: found matching volume at offset 0x{OFF}",
-                  "OFF", lg2::hex, fvOffset);
+        lg2::info("UEFI FV: found matching volume at offset 0x{OFF}", "OFF",
+                  lg2::hex, fvOffset);
 
         // Walk FFS file entries starting after the extended header
-        size_t fileOffset = fvOffset + fvHdr.extHeaderOffset +
-                            extHdr.extHeaderSize;
+        size_t fileOffset =
+            fvOffset + fvHdr.extHeaderOffset + extHdr.extHeaderSize;
         size_t fvEnd = fvOffset + static_cast<size_t>(fvHdr.fvLength);
         if (fvEnd > romSize)
         {
@@ -199,8 +203,7 @@ std::vector<uint8_t> extractFfsFile(std::istream& rom, size_t romSize,
                 {
                     EfiSectionHeader secHdr{};
                     rom.seekg(static_cast<std::streamoff>(dataOffset));
-                    rom.read(reinterpret_cast<char*>(&secHdr),
-                             sizeof(secHdr));
+                    rom.read(reinterpret_cast<char*>(&secHdr), sizeof(secHdr));
                     if (!rom.good())
                     {
                         lg2::error("UEFI FV: section header read failed");
@@ -232,13 +235,12 @@ std::vector<uint8_t> extractFfsFile(std::istream& rom, size_t romSize,
 
                 if (!rom.good())
                 {
-                    lg2::error("UEFI FV: read failed at offset 0x{OFF}",
-                               "OFF", lg2::hex, dataOffset);
+                    lg2::error("UEFI FV: read failed at offset 0x{OFF}", "OFF",
+                               lg2::hex, dataOffset);
                     return {};
                 }
 
-                lg2::info("UEFI FV: extracted {SZ} bytes", "SZ",
-                          data.size());
+                lg2::info("UEFI FV: extracted {SZ} bytes", "SZ", data.size());
                 return data;
             }
 

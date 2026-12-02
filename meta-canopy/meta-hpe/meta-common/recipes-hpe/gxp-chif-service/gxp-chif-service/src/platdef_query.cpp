@@ -57,8 +57,7 @@ void forEachRecord(std::span<const uint8_t> platDef, Fn&& fn)
     }
 }
 
-std::optional<Record> findRecord(std::span<const uint8_t> platDef,
-                                 uint16_t id)
+std::optional<Record> findRecord(std::span<const uint8_t> platDef, uint16_t id)
 {
     std::optional<Record> found;
     forEachRecord(platDef, [&](const Record& rec) {
@@ -208,7 +207,8 @@ void queryPlatDef(std::span<const uint8_t> platDef, const PlatDefPacket& req,
     rsp.recordId = req.recordId;
 
     PlatDefRc rc = PlatDefRc::noMoreRecords;
-    if (req.op == platDefOpDownloadSpecific || req.op == platDefOpDownloadByType)
+    if (req.op == platDefOpDownloadSpecific ||
+        req.op == platDefOpDownloadByType)
     {
         if (platDef.empty())
         {

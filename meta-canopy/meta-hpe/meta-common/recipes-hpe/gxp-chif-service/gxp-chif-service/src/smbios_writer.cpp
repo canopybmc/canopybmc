@@ -53,10 +53,9 @@ void SmbiosWriter::addRecord(std::span<const uint8_t> record)
 
         if (records_.size() + recSize > maxSmbiosDataSize)
         {
-            lg2::warning(
-                "SMBIOS data limit reached ({MAX} bytes), "
-                "discarding further records",
-                "MAX", maxSmbiosDataSize);
+            lg2::warning("SMBIOS data limit reached ({MAX} bytes), "
+                         "discarding further records",
+                         "MAX", maxSmbiosDataSize);
             break;
         }
 
@@ -131,9 +130,9 @@ bool SmbiosWriter::finalize()
     // Build MDR header
     directoryVersion_++;
     auto now = std::chrono::system_clock::now();
-    auto epoch = std::chrono::duration_cast<std::chrono::seconds>(
-                     now.time_since_epoch())
-                     .count();
+    auto epoch =
+        std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch())
+            .count();
 
     MdrHeader mdr{};
     mdr.dirVer = directoryVersion_;
@@ -178,9 +177,9 @@ bool SmbiosWriter::finalize()
         return false;
     }
 
-    lg2::info(
-        "SMBIOS data written: {SIZE} bytes, dir_version={VER}", "SIZE",
-        sizeof(mdr) + sizeof(ep) + records_.size(), "VER", directoryVersion_);
+    lg2::info("SMBIOS data written: {SIZE} bytes, dir_version={VER}", "SIZE",
+              sizeof(mdr) + sizeof(ep) + records_.size(), "VER",
+              directoryVersion_);
 
     return true;
 }

@@ -4,12 +4,12 @@
 #include "../src/ev_storage.hpp"
 #include "../src/sram_regions.hpp"
 
-#include <gtest/gtest.h>
-
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <vector>
+
+#include <gtest/gtest.h>
 
 using namespace chif;
 
@@ -28,8 +28,7 @@ class EvStorageTest : public ::testing::Test
         file = dir / "evs.dat";
         sram = dir / "sram.bin";
         // Fake SRAM partition, like a fresh board: all zero
-        std::ofstream(sram, std::ios::binary)
-            << std::string(sramSize, '\0');
+        std::ofstream(sram, std::ios::binary) << std::string(sramSize, '\0');
     }
 
     void TearDown() override
@@ -46,8 +45,7 @@ class EvStorageTest : public ::testing::Test
     {
         std::fstream f(sram, std::ios::binary | std::ios::in | std::ios::out);
         // The EV store is the first region on a fresh SRAM
-        f.seekp(static_cast<off_t>(sramTableSize + slot * evSramSlotSize) +
-                at);
+        f.seekp(static_cast<off_t>(sramTableSize + slot * evSramSlotSize) + at);
         char c = 0x5a;
         f.write(&c, 1);
     }

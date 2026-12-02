@@ -38,8 +38,8 @@ std::string SmifService::readDtString(const char* path)
     }
     std::string s;
     std::getline(f, s, '\0');
-    while (!s.empty() && (s.back() == '\0' || s.back() == ' ' ||
-                          s.back() == '\n'))
+    while (!s.empty() &&
+           (s.back() == '\0' || s.back() == ' ' || s.back() == '\n'))
     {
         s.pop_back();
     }
@@ -80,8 +80,7 @@ SmifService::SmifService(sdbusplus::bus_t* bus, EvStorage* evStorage,
         lg2::warning("No serial number in device-tree, using fallback");
     }
 
-    productId_ = deriveShortProductId(
-        readDtString("/proc/device-tree/model"));
+    productId_ = deriveShortProductId(readDtString("/proc/device-tree/model"));
     if (productId_.empty())
     {
         productId_ = "UNKNOWN";
@@ -109,32 +108,29 @@ void SmifService::setSegmentBusMap(
 // Response helpers
 // ---------------------------------------------------------------------------
 
-int SmifService::buildSimpleResponse(const ChifPktHeader& hdr,
-                                     std::span<uint8_t> response,
-                                     uint32_t errorCode)
+int SmifService::buildSimpleResponse(
+    const ChifPktHeader& hdr, std::span<uint8_t> response, uint32_t errorCode)
 {
     return emitResponse(hdr, response, errorCode);
 }
 
-int SmifService::buildEvDataResponse(const ChifPktHeader& hdr,
-                                     std::span<uint8_t> response,
-                                     const EvEntry& ev)
+int SmifService::buildEvDataResponse(
+    const ChifPktHeader& hdr, std::span<uint8_t> response, const EvEntry& ev)
 {
     // Layout: [header 8][errorCode 4][name 32][dataLen 2][data N]
 
     // The ROM expects a fixed 4-byte descriptor for CQHMEM.
-    static constexpr std::array<uint8_t, 4> cqhmemData = {0x40, 0x60, 0x54,
-                                                          0x00};
+    static constexpr std::array<uint8_t, 4> cqhmemData = {
+        0x40, 0x60, 0x54, 0x00};
     std::span<const uint8_t> data = ev.data;
     if (ev.name.starts_with("CQHMEM"))
     {
         data = cqhmemData;
     }
 
-    size_t payloadSize = sizeof(uint32_t) + maxEvNameLen + sizeof(uint16_t) +
-                         data.size();
-    auto respSize =
-        static_cast<uint16_t>(sizeof(ChifPktHeader) + payloadSize);
+    size_t payloadSize =
+        sizeof(uint32_t) + maxEvNameLen + sizeof(uint16_t) + data.size();
+    auto respSize = static_cast<uint16_t>(sizeof(ChifPktHeader) + payloadSize);
 
     if (response.size() < respSize)
     {
@@ -155,9 +151,9 @@ int SmifService::buildEvDataResponse(const ChifPktHeader& hdr,
 
     if (!data.empty())
     {
-        std::memcpy(
-            resp.data() + sizeof(uint32_t) + maxEvNameLen + sizeof(uint16_t),
-            data.data(), data.size());
+        std::memcpy(resp.data() + sizeof(uint32_t) + maxEvNameLen +
+                        sizeof(uint16_t),
+                    data.data(), data.size());
     }
 
     return respSize;
@@ -212,7 +208,8 @@ int SmifService::handleSetDeleteEv(const ChifPktHeader& hdr,
         bool ok = evStorage_->deleteAll();
         lg2::debug("smif EV: delete-all -> {OK}", "OK", ok);
         return buildSimpleResponse(
-            hdr, response, ok ? ev(EvError::success) : ev(EvError::nameTooLong));
+            hdr, response,
+            ok ? ev(EvError::success) : ev(EvError::nameTooLong));
     }
 
     if (flags & evFlagDelete)
@@ -222,8 +219,7 @@ int SmifService::handleSetDeleteEv(const ChifPktHeader& hdr,
             return buildSimpleResponse(hdr, response, ev(EvError::noSuchEv));
         }
         std::string_view nameRegion(
-            reinterpret_cast<const char*>(reqPayload.data()) +
-                sizeof(uint32_t),
+            reinterpret_cast<const char*>(reqPayload.data()) + sizeof(uint32_t),
             maxEvNameLen);
         if (nameRegion.back() != '\0')
         {
@@ -233,7 +229,8 @@ int SmifService::handleSetDeleteEv(const ChifPktHeader& hdr,
         lg2::debug("smif EV: delete {NAME} -> {OK}", "NAME", nameRegion.data(),
                    "OK", ok);
         return buildSimpleResponse(
-            hdr, response, ok ? ev(EvError::success) : ev(EvError::deviceError));
+            hdr, response,
+            ok ? ev(EvError::success) : ev(EvError::deviceError));
     }
 
     if (flags & evFlagSet)
@@ -256,7 +253,8 @@ int SmifService::handleSetDeleteEv(const ChifPktHeader& hdr,
 
         if (dataLen > maxEvDataSize)
         {
-            return buildSimpleResponse(hdr, response, ev(EvError::dataTooLarge));
+            return buildSimpleResponse(hdr, response,
+                                       ev(EvError::dataTooLarge));
         }
 
         // Set with sz_ev=0 is treated as delete
@@ -277,7 +275,8 @@ int SmifService::handleSetDeleteEv(const ChifPktHeader& hdr,
         lg2::debug("smif EV: set {NAME} ({BYTES} bytes) -> {OK}", "NAME",
                    nameBuf, "BYTES", dataLen, "OK", ok);
         return buildSimpleResponse(
-            hdr, response, ok ? ev(EvError::success) : ev(EvError::nameTooLong));
+            hdr, response,
+            ok ? ev(EvError::success) : ev(EvError::nameTooLong));
     }
 
     return buildSimpleResponse(hdr, response, ev(EvError::unsupported));
@@ -320,9 +319,9 @@ int SmifService::handleEvStats(const ChifPktHeader& hdr,
     struct EvStats
     {
         uint32_t errorCode;
-        uint32_t remSize; // remaining space in the EV file in bytes
+        uint32_t remSize;    // remaining space in the EV file in bytes
         uint32_t presentEvs; // number of EVs stored
-        uint32_t maxSizeKb; // max EV file size in KiB
+        uint32_t maxSizeKb;  // max EV file size in KiB
     } __attribute__((packed));
 
     uint32_t remSize =
@@ -507,8 +506,8 @@ int SmifService::handleI2cProxy(const ChifPktHeader& hdr,
     int fd = open(devPath.c_str(), O_RDWR);
     if (fd < 0)
     {
-        lg2::warning("I2C proxy: failed to open {DEV}: {ERR}",
-                     "DEV", devPath, "ERR", strerror(errno));
+        lg2::warning("I2C proxy: failed to open {DEV}: {ERR}", "DEV", devPath,
+                     "ERR", strerror(errno));
         uint32_t err = i2cGeneralError;
         std::memcpy(resp.data() + i2cRespOffError, &err, sizeof(err));
         return i2cRespSize;
@@ -559,8 +558,8 @@ int SmifService::handleI2cProxy(const ChifPktHeader& hdr,
         int savedErrno = errno;
         lg2::warning("I2C proxy: ioctl failed seg={SEG} addr={ADDR} "
                      "bus={BUS}: {ERR}",
-                     "SEG", lg2::hex, segment, "ADDR", lg2::hex, i2cAddr,
-                     "BUS", busNum, "ERR", strerror(savedErrno));
+                     "SEG", lg2::hex, segment, "ADDR", lg2::hex, i2cAddr, "BUS",
+                     busNum, "ERR", strerror(savedErrno));
         uint32_t err = i2cErrorFromErrno(savedErrno);
         std::memcpy(resp.data() + i2cRespOffError, &err, sizeof(err));
         return i2cRespSize;
@@ -628,8 +627,7 @@ int SmifService::handleSecurityStateGet(const ChifPktHeader& hdr,
 
     auto resp = responsePayload(response);
     // ErrorCode = 0 (already zeroed)
-    resp[sizeof(uint32_t)] =
-        static_cast<uint8_t>(SecurityState::production);
+    resp[sizeof(uint32_t)] = static_cast<uint8_t>(SecurityState::production);
 
     return respSize;
 }
@@ -657,8 +655,7 @@ int SmifService::handleSecurityStateSet(const ChifPktHeader& hdr,
 // Payload layout (shared by request and response):
 //   [rcode u32][op u32][sz u32][reserved u32][buf 256] = 272 bytes
 static constexpr size_t fieldBufSize = 256;
-static constexpr size_t fieldPayloadSize =
-    4 * sizeof(uint32_t) + fieldBufSize;
+static constexpr size_t fieldPayloadSize = 4 * sizeof(uint32_t) + fieldBufSize;
 static constexpr auto fieldRespSize =
     static_cast<uint16_t>(sizeof(ChifPktHeader) + fieldPayloadSize);
 
@@ -705,8 +702,7 @@ int SmifService::handleFieldAccess(const ChifPktHeader& hdr,
             sz = static_cast<uint32_t>(
                 std::min(productId_.size(), fieldBufSize));
             std::memcpy(resp.data() + 16, productId_.data(), sz);
-            lg2::info("SMIF 0x0153: read ProdID = '{PID}'", "PID",
-                      productId_);
+            lg2::info("SMIF 0x0153: read ProdID = '{PID}'", "PID", productId_);
             break;
         }
         default:
