@@ -17,6 +17,7 @@ StateDirectory=smbios chif
 ProtectSystem=strict
 ProtectHome=yes
 DeviceAllow=/dev/chif24 rw
+DeviceAllow=char-mtd rw
 PrivateTmp=yes
 NoNewPrivileges=yes
 ProtectKernelTunables=yes
