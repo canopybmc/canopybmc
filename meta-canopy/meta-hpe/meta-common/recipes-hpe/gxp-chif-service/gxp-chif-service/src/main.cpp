@@ -11,6 +11,7 @@
 #include "rom_service.hpp"
 #include "smbios_writer.hpp"
 #include "smif_service.hpp"
+#include "sram_regions.hpp"
 
 #include <fcntl.h>
 #include <systemd/sd-event.h>
@@ -19,6 +20,9 @@
 #include <phosphor-logging/lg2.hpp>
 #include <sdbusplus/bus.hpp>
 #include <sdbusplus/bus/match.hpp>
+#include <sdbusplus/server/object.hpp>
+#include <xyz/openbmc_project/Common/FactoryReset/server.hpp>
+#include <xyz/openbmc_project/Common/error.hpp>
 
 #include <cerrno>
 #include <csignal>
@@ -33,6 +37,32 @@ namespace
 constexpr auto chifDevice = "/dev/chif24";
 constexpr auto dbusName = "xyz.openbmc_project.GxpChif";
 constexpr auto inventoryPathPrefix = "/xyz/openbmc_project/inventory/";
+constexpr auto evStorePath = "/xyz/openbmc_project/chif/ev_store";
+
+using FactoryResetObject = sdbusplus::server::object_t<
+    sdbusplus::server::xyz::openbmc_project::common::FactoryReset>;
+
+// Lets other services, e.g. the CMOS reset, empty the EV store.
+class EvStoreObject : public FactoryResetObject
+{
+  public:
+    EvStoreObject(sdbusplus::bus_t& bus, chif::EvStorage& evStorage) :
+        FactoryResetObject(bus, evStorePath), evStorage_(evStorage)
+    {}
+
+    void reset() override
+    {
+        lg2::info("EV storage: factory reset requested over D-Bus");
+        if (!evStorage_.deleteAll())
+        {
+            throw sdbusplus::error::xyz::openbmc_project::common::
+                InternalFailure();
+        }
+    }
+
+  private:
+    chif::EvStorage& evStorage_;
+};
 
 std::vector<uint8_t> loadPlatDef(sdbusplus::bus_t& bus)
 {
@@ -134,11 +164,18 @@ int main()
     // Create service components
     chif::SmbiosWriter smbiosWriter;
     chif::MdrBridge mdrBridge(bus);
-    chif::EvStorage evStorage;
+    auto evSram = chif::findSramDevice();
+    if (evSram.empty())
+    {
+        lg2::warning("No SRAM partition for the EV store, using the file only");
+    }
+    chif::EvStorage evStorage("/var/lib/chif/evs.dat", evSram);
     if (evStorage.load() < 0)
     {
         lg2::warning("EV storage failed to load, starting with empty store");
     }
+
+    EvStoreObject evStoreObject(bus, evStorage);
 
     // Boot configuration bridges (D-Bus <-> EV store).
     chif::BootService bootService(bus, evStorage);
