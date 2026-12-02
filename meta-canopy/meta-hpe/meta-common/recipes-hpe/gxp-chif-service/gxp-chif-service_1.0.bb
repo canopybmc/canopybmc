@@ -13,11 +13,12 @@ SRC_URI = "file://src;subdir=${BP} \
            file://service_files;subdir=${BP} \
            file://meson.build;subdir=${BP} \
            file://meson.options;subdir=${BP} \
+           file://run-ptest \
            "
 
 S = "${UNPACKDIR}/${BP}"
 
-inherit meson pkgconfig systemd
+inherit meson pkgconfig ptest systemd
 
 SYSTEMD_SERVICE:${PN} = "xyz.openbmc_project.GxpChif.service"
 
@@ -26,7 +27,8 @@ DEPENDS += " \
     sdbusplus \
     phosphor-dbus-interfaces \
     phosphor-logging \
-    ${@bb.utils.contains('PTEST_ENABLED', '1', 'gtest', '', d)} \
+    zlib \
+    ${@bb.utils.contains('PTEST_ENABLED', '1', 'gtest gmock', '', d)} \
     "
 
 RDEPENDS:${PN} += "smbios-mdr"
@@ -39,5 +41,9 @@ EXTRA_OEMESON = " \
 
 do_install_ptest() {
         install -d ${D}${PTEST_PATH}/test
-        cp -rf ${B}/test/*_test ${D}${PTEST_PATH}/test/
+        for t in ${B}/test/test_*; do
+                if [ -f "$t" ] && [ -x "$t" ]; then
+                        install -m 0755 "$t" ${D}${PTEST_PATH}/test/
+                fi
+        done
 }
