@@ -131,3 +131,114 @@
 		psu_phandle = <&psu1>, <&psu2>;
 	};
 };
+
+&{/ahb@80000000} {
+	i2cmux@0 {
+		compatible = "i2c-mux";
+		i2c-parent = <&i2c0>;
+		mux-controls = <&i2c_mux_ctrl 0>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		i2c0@1 {
+			reg = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+		i2c0@2 {
+			reg = <2>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+		i2c0@3 {
+			reg = <3>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+		i2c0@4 {
+			reg = <4>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+	};
+	i2cmux@1 {
+		compatible = "i2c-mux";
+		i2c-parent = <&i2c1>;
+		mux-controls = <&i2c_mux_ctrl 1>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		i2c1@5 {
+			reg = <5>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+		i2c1@6 {
+			reg = <6>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+		i2c1@9 {
+			reg = <9>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+		i2c1@10 {
+			reg = <10>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+	};
+	i2cmux@4 {
+		compatible = "i2c-mux";
+		i2c-parent = <&i2c4>;
+		mux-controls = <&i2c_mux_ctrl 4>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		i2c4@1 {
+			reg = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+		i2c4@2 {
+			reg = <2>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+		i2c4@9 {
+			reg = <9>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+		i2c4@11 {
+			reg = <11>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+		i2c4@12 {
+			reg = <12>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+	};
+	i2cmux@7 {
+		compatible = "i2c-mux";
+		i2c-parent = <&i2c7>;
+		mux-controls = <&i2c_mux_ctrl 7>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		i2c7@3 {
+			reg = <3>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+		i2c7@5 {
+			reg = <5>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+		i2c7@6 {
+			reg = <6>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+	};
+};
