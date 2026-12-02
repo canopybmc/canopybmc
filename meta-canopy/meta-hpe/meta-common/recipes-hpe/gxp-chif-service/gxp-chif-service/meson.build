@@ -50,6 +50,7 @@ src_files = files(
     'src/ev_storage.cpp',
     'src/uefi_fv.cpp',
     'src/platdef_extract.cpp',
+    'src/platdef_query.cpp',
     'src/rom_service.cpp',
     'src/smbios_writer.cpp',
     'src/mdr_bridge.cpp',
@@ -76,6 +77,7 @@ if get_option('tests').enabled()
 
     test_src_common = files(
         'src/smif_service.cpp',
+        'src/platdef_query.cpp',
         'src/smif_network.cpp',
         'src/net_config.cpp',
         'src/health_service.cpp',
@@ -178,4 +180,12 @@ if get_option('tests').enabled()
         ],
     )
     test('health_service', test_health_service)
+
+    test_platdef_query = executable(
+        'test_platdef_query',
+        'test/test_platdef_query.cpp',
+        'src/platdef_query.cpp',
+        dependencies: [gtest_dep, gtest_main_dep],
+    )
+    test('platdef_query', test_platdef_query)
 endif

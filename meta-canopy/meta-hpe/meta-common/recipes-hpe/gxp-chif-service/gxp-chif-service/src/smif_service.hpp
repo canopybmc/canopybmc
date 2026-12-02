@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace chif
 {
@@ -129,6 +130,7 @@ class SmifService : public ServiceHandler
     }
 
     void setSegmentBusMap(std::unordered_map<uint8_t, int> segmentBusMap);
+    void setPlatDef(std::vector<uint8_t> platDef);
 
   private:
     // EV command handlers
@@ -184,6 +186,7 @@ class SmifService : public ServiceHandler
     sdbusplus::bus_t* bus_;
     EvStorage* evStorage_;
     std::unordered_map<uint8_t, int> segmentToBus_;
+    std::vector<uint8_t> platDef_;
     std::string netInterface_;
     std::string boardSerial_;
     std::string productId_;
