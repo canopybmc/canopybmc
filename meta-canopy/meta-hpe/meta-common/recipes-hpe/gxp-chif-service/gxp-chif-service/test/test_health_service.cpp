@@ -3,11 +3,11 @@
 
 #include "../src/health_service.hpp"
 
-#include <gtest/gtest.h>
-
 #include <array>
 #include <cstring>
 #include <vector>
+
+#include <gtest/gtest.h>
 
 using namespace chif;
 
@@ -37,8 +37,8 @@ class HealthServiceTest : public ::testing::Test
 TEST_F(HealthServiceTest, LedSetEchoesTypeWithoutResponseBit)
 {
     // Set health LED (2) to amber: type, version, LED, op, state, color
-    const std::array<uint8_t, 7> req = {0x14, 0x01, 0x02, 0x02, 0x01, 0x01,
-                                        0x00};
+    const std::array<uint8_t, 7> req = {0x14, 0x01, 0x02, 0x02,
+                                        0x01, 0x01, 0x00};
     auto pkt = makeRequest(req);
 
     int n = service_.handle(pkt, resp_);

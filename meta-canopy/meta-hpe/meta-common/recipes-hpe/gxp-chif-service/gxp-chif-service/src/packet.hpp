@@ -2,10 +2,11 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
+#include <sys/types.h>
+
 #include <cstdint>
 #include <cstring>
 #include <span>
-#include <sys/types.h>
 
 namespace chif
 {
@@ -57,8 +58,8 @@ inline std::span<const uint8_t> payload(std::span<const uint8_t> pkt)
 
 // Initialize a response header by echoing sequence, setting cmd|0x8000,
 // and copying service_id and version from the request.
-inline void initResponse(std::span<uint8_t> resp,
-                         const ChifPktHeader& reqHdr, uint16_t respSize)
+inline void initResponse(std::span<uint8_t> resp, const ChifPktHeader& reqHdr,
+                         uint16_t respSize)
 {
     ChifPktHeader rspHdr{};
     rspHdr.pktSize = respSize;

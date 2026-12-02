@@ -4,10 +4,10 @@
 #include "../src/packet.hpp"
 #include "mock_channel.hpp"
 
-#include <gtest/gtest.h>
-
 #include <array>
 #include <cstring>
+
+#include <gtest/gtest.h>
 
 using namespace chif;
 

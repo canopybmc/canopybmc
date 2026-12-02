@@ -5,11 +5,11 @@
 #include "../src/smbios_writer.hpp"
 #include "mock_channel.hpp"
 
-#include <gtest/gtest.h>
-
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+
+#include <gtest/gtest.h>
 
 using namespace chif;
 
@@ -63,9 +63,8 @@ class RomServiceTest : public ::testing::Test
         for (const auto& rec : records)
         {
             uint16_t size = static_cast<uint16_t>(rec.size());
-            blob.insert(
-                blob.end(), reinterpret_cast<const uint8_t*>(&size),
-                reinterpret_cast<const uint8_t*>(&size) + sizeof(size));
+            blob.insert(blob.end(), reinterpret_cast<const uint8_t*>(&size),
+                        reinterpret_cast<const uint8_t*>(&size) + sizeof(size));
             blob.insert(blob.end(), rec.begin(), rec.end());
         }
         return blob;
@@ -104,7 +103,10 @@ TEST_F(RomServiceTest, RecordCommand)
 
     // Send a record wrapped in HPE blob format
     std::vector<uint8_t> rawRecord = {
-        0x01, 0x1B, 0x01, 0x00, // Type 1, length 27, handle 1
+        0x01,
+        0x1B,
+        0x01,
+        0x00, // Type 1, length 27, handle 1
     };
     rawRecord.resize(0x1B, 0x00);
     rawRecord.push_back(0x00);

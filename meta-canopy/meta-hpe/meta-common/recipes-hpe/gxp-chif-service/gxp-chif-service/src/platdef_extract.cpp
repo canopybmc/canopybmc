@@ -89,7 +89,7 @@ static constexpr uint16_t tableDataFlagZLib = 0x0010;
 struct PlatDefI2CMuxCpld
 {
     uint8_t muxType;
-    uint8_t byte;        // CPLD register offset
+    uint8_t byte; // CPLD register offset
     uint8_t initMask;
     uint8_t selectMask;
 };
@@ -106,7 +106,7 @@ struct PlatDefI2CSegment
 {
     uint32_t flags;
     uint8_t speed;
-    uint8_t id;          // BIOS segment byte
+    uint8_t id; // BIOS segment byte
     uint8_t parentId;
     uint8_t gpuRiserNumber;
     uint8_t reserved[8];
@@ -282,11 +282,9 @@ static std::vector<uint8_t> decompressPlatDef(std::span<const uint8_t> raw)
 
     lg2::info("PlatDef: table \"{DESC}\" v{MAJ}.{MIN}, "
               "records={CNT}, compressedSize={CSZ}",
-              "DESC", std::string(desc),
-              "MAJ", tableHdr.majorVersion,
-              "MIN", tableHdr.minorVersion,
-              "CNT", tableHdr.recordCount,
-              "CSZ", tableHdr.compressedSize);
+              "DESC", std::string(desc), "MAJ", tableHdr.majorVersion, "MIN",
+              tableHdr.minorVersion, "CNT", tableHdr.recordCount, "CSZ",
+              tableHdr.compressedSize);
 
     if (!(tableHdr.flags & tableDataFlagZLib))
     {
@@ -298,8 +296,8 @@ static std::vector<uint8_t> decompressPlatDef(std::span<const uint8_t> raw)
     size_t compOffset = sizeof(PlatDefTableData);
     if (tableHdr.compressedSize < sizeof(PlatDefTableData))
     {
-        lg2::error("PlatDef: invalid compressedSize {SZ}",
-                   "SZ", tableHdr.compressedSize);
+        lg2::error("PlatDef: invalid compressedSize {SZ}", "SZ",
+                   tableHdr.compressedSize);
         return {};
     }
     uint32_t compSize = tableHdr.compressedSize - sizeof(PlatDefTableData);
@@ -320,9 +318,8 @@ static std::vector<uint8_t> decompressPlatDef(std::span<const uint8_t> raw)
 
     std::memcpy(result.data(), &tableHdr, sizeof(PlatDefTableData));
 
-    int rc = ::uncompress(
-        result.data() + sizeof(PlatDefTableData), &decompSize,
-        raw.data() + compOffset, compSize);
+    int rc = ::uncompress(result.data() + sizeof(PlatDefTableData), &decompSize,
+                          raw.data() + compOffset, compSize);
 
     if (rc != Z_OK)
     {
@@ -331,19 +328,23 @@ static std::vector<uint8_t> decompressPlatDef(std::span<const uint8_t> raw)
     }
 
     result.resize(sizeof(PlatDefTableData) + decompSize);
-    lg2::info("PlatDef: decompressed {SZ} bytes ({CNT} records)",
-              "SZ", decompSize, "CNT", tableHdr.recordCount);
+    lg2::info("PlatDef: decompressed {SZ} bytes ({CNT} records)", "SZ",
+              decompSize, "CNT", tableHdr.recordCount);
     return result;
 }
 
 // APML firmware volume GUID: {7EBF5AB8-525E-417C-9B6B-5EF367856954}
 static constexpr EfiGuid apmlFvGuid = {
-    0x7EBF5AB8, 0x525E, 0x417C,
+    0x7EBF5AB8,
+    0x525E,
+    0x417C,
     {0x9B, 0x6B, 0x5E, 0xF3, 0x67, 0x85, 0x69, 0x54}};
 
 // APML file GUID: {C5F6001C-39B4-43DD-9B9B-6832F1BB4BE9}
 static constexpr EfiGuid apmlFileGuid = {
-    0xC5F6001C, 0x39B4, 0x43DD,
+    0xC5F6001C,
+    0x39B4,
+    0x43DD,
     {0x9B, 0x9B, 0x68, 0x32, 0xF1, 0xBB, 0x4B, 0xE9}};
 
 std::optional<uint16_t> readPlatformId(sdbusplus::bus_t& bus)
@@ -444,8 +445,8 @@ static constexpr uint8_t recordTypeI2CEngine = 14;
 static constexpr uint8_t recordTypeEndOfTable = 255;
 static constexpr uint8_t i2cMuxTypeCpld = 1;
 
-std::unordered_map<uint8_t, I2cSegmentMapping>
-    parseI2cSegments(const std::vector<uint8_t>& platDef)
+std::unordered_map<uint8_t, I2cSegmentMapping> parseI2cSegments(
+    const std::vector<uint8_t>& platDef)
 {
     std::unordered_map<uint8_t, I2cSegmentMapping> result;
 
@@ -462,8 +463,8 @@ std::unordered_map<uint8_t, I2cSegmentMapping>
     {
         lg2::error("PlatDef: unexpected table record size {SZ} "
                    "(expected {EXP}), layout may not be Gen11",
-                   "SZ", static_cast<size_t>(firstHdr.size) * 16,
-                   "EXP", sizeof(PlatDefTableData));
+                   "SZ", static_cast<size_t>(firstHdr.size) * 16, "EXP",
+                   sizeof(PlatDefTableData));
         return result;
     }
 
@@ -485,8 +486,8 @@ std::unordered_map<uint8_t, I2cSegmentMapping>
         {
             lg2::warning("PlatDef: record at 0x{OFF} claims {SZ} bytes, "
                          "only {REM} remain",
-                         "OFF", lg2::hex, pos, "SZ", recordBytes,
-                         "REM", platDef.size() - pos);
+                         "OFF", lg2::hex, pos, "SZ", recordBytes, "REM",
+                         platDef.size() - pos);
             break;
         }
 
@@ -500,8 +501,8 @@ std::unordered_map<uint8_t, I2cSegmentMapping>
             }
 
             PlatDefI2CEngineFixed eng{};
-            std::memcpy(&eng, platDef.data() + pos +
-                                  sizeof(PlatDefRecordHeader),
+            std::memcpy(&eng,
+                        platDef.data() + pos + sizeof(PlatDefRecordHeader),
                         sizeof(eng));
 
             size_t recordEnd = pos + recordBytes;
@@ -526,9 +527,9 @@ std::unordered_map<uint8_t, I2cSegmentMapping>
 
                     lg2::debug("PlatDef I2C: engine={ENG} seg=0x{SEG} "
                                "cpld=0x{CPLD} chan={CH}",
-                               "ENG", eng.id, "SEG", lg2::hex, seg.id,
-                               "CPLD", lg2::hex, seg.muxControl.cpld.byte,
-                               "CH", seg.muxControl.cpld.selectMask);
+                               "ENG", eng.id, "SEG", lg2::hex, seg.id, "CPLD",
+                               lg2::hex, seg.muxControl.cpld.byte, "CH",
+                               seg.muxControl.cpld.selectMask);
                 }
             }
         }
@@ -536,8 +537,8 @@ std::unordered_map<uint8_t, I2cSegmentMapping>
         pos += recordBytes;
     }
 
-    lg2::info("PlatDef: parsed {CNT} I2C segment mappings",
-              "CNT", result.size());
+    lg2::info("PlatDef: parsed {CNT} I2C segment mappings", "CNT",
+              result.size());
     return result;
 }
 
@@ -571,8 +572,7 @@ static std::unordered_map<uint16_t, int> scanMuxTopology()
 
     try
     {
-        for (const auto& entry :
-             std::filesystem::directory_iterator(ahbPath))
+        for (const auto& entry : std::filesystem::directory_iterator(ahbPath))
         {
             std::string name = entry.path().filename().string();
             if (!name.starts_with("ahb@") ||
@@ -600,8 +600,7 @@ static std::unordered_map<uint16_t, int> scanMuxTopology()
             for (const auto& chanEntry :
                  std::filesystem::directory_iterator(entry.path()))
             {
-                std::string chanName =
-                    chanEntry.path().filename().string();
+                std::string chanName = chanEntry.path().filename().string();
                 if (!chanName.starts_with("channel-"))
                 {
                     continue;
@@ -646,8 +645,7 @@ static std::unordered_map<uint16_t, int> scanMuxTopology()
                     continue;
                 }
 
-                uint16_t key =
-                    (static_cast<uint16_t>(muxId) << 8) | chanIdx;
+                uint16_t key = (static_cast<uint16_t>(muxId) << 8) | chanIdx;
                 result[key] = busNum;
             }
         }
@@ -683,15 +681,15 @@ std::unordered_map<uint8_t, int> buildSegmentBusMap(
             result[segId] = it->second;
             lg2::debug("I2C map: seg=0x{SEG} -> mux={MUX} chan={CH} "
                        "-> i2c-{BUS}",
-                       "SEG", lg2::hex, segId, "MUX", muxIndex,
-                       "CH", mapping.channelValue, "BUS", it->second);
+                       "SEG", lg2::hex, segId, "MUX", muxIndex, "CH",
+                       mapping.channelValue, "BUS", it->second);
         }
         else
         {
             lg2::debug("I2C map: seg=0x{SEG} unresolved "
                        "(mux={MUX} chan={CH})",
-                       "SEG", lg2::hex, segId, "MUX", muxIndex,
-                       "CH", mapping.channelValue);
+                       "SEG", lg2::hex, segId, "MUX", muxIndex, "CH",
+                       mapping.channelValue);
         }
     }
 

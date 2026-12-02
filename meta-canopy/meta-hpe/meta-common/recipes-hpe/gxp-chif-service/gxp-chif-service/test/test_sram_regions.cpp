@@ -6,11 +6,11 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#include <gtest/gtest.h>
-
 #include <filesystem>
 #include <fstream>
 #include <string>
+
+#include <gtest/gtest.h>
 
 using namespace chif;
 
@@ -27,13 +27,11 @@ class SramRegionsTest : public ::testing::Test
   protected:
     void SetUp() override
     {
-        path = fs::temp_directory_path() /
-               ("sram_regions_test_" + std::to_string(::getpid()) + "_" +
-                ::testing::UnitTest::GetInstance()
-                    ->current_test_info()
-                    ->name());
-        std::ofstream(path, std::ios::binary)
-            << std::string(sramSize, '\0');
+        path =
+            fs::temp_directory_path() /
+            ("sram_regions_test_" + std::to_string(::getpid()) + "_" +
+             ::testing::UnitTest::GetInstance()->current_test_info()->name());
+        std::ofstream(path, std::ios::binary) << std::string(sramSize, '\0');
         fd = open(path.c_str(), O_RDWR | O_CLOEXEC);
         ASSERT_GE(fd, 0);
     }

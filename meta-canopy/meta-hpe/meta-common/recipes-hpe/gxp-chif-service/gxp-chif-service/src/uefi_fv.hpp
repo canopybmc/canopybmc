@@ -24,9 +24,8 @@ struct EfiGuid
 // Scans every 64 KB for a firmware volume whose extended header name
 // matches fvGuid, then walks FFS entries for a file matching fileGuid.
 // Returns the file's section data, or an empty vector if not found.
-[[nodiscard]] std::vector<uint8_t> extractFfsFile(std::istream& rom,
-                                                   size_t romSize,
-                                                   const EfiGuid& fvGuid,
-                                                   const EfiGuid& fileGuid);
+[[nodiscard]] std::vector<uint8_t> extractFfsFile(
+    std::istream& rom, size_t romSize, const EfiGuid& fvGuid,
+    const EfiGuid& fileGuid);
 
 } // namespace chif

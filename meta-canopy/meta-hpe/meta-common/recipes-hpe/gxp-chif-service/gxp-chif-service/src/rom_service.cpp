@@ -51,7 +51,8 @@ int RomService::handleBegin(const ChifPktHeader& reqHdr,
 {
     lg2::info("ROM: begin SMBIOS reception");
     writer_.begin();
-    // HPE reference: header-only response (8 bytes), no payload, no response bit
+    // HPE reference: header-only response (8 bytes), no payload, no response
+    // bit
     return buildHeaderOnlyResponse(reqHdr, response);
 }
 

@@ -23,7 +23,7 @@ inline constexpr size_t maxEvNameLen = 32;
 inline constexpr size_t maxEvDataSize = 3966;
 inline constexpr uint32_t evFileMagic = 0x31535645; // "EVS1" LE
 
-inline constexpr uint32_t evSramTag = 0x54535645; // "EVST" LE
+inline constexpr uint32_t evSramTag = 0x54535645;   // "EVST" LE
 inline constexpr size_t evSramSlotSize = 0x11000;
 
 struct EvEntry
@@ -87,8 +87,8 @@ class EvStorage
     };
 
     std::vector<uint8_t> serialize() const;
-    static std::optional<std::vector<EvEntry>>
-        parse(std::span<const uint8_t> image);
+    static std::optional<std::vector<EvEntry>> parse(
+        std::span<const uint8_t> image);
 
     std::optional<SramSlot> readSramSlot(int fd, size_t slot) const;
     // Newest valid slot and the image CRC of the other one, if valid
