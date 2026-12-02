@@ -10,7 +10,7 @@
 namespace chif
 {
 
-// CHIF packet header — 8 bytes, little-endian, packed.
+// CHIF packet header: 8 bytes, little-endian, packed.
 // All multi-byte fields are stored in host byte order (LE on GXP).
 struct ChifPktHeader
 {
@@ -29,7 +29,7 @@ inline constexpr size_t maxPacketSize = 4096;
 // Maximum payload size (packet minus header)
 inline constexpr size_t maxPayloadSize = maxPacketSize - sizeof(ChifPktHeader);
 
-// Response command bit — responses have bit 15 set
+// Response command bit: responses have bit 15 set.
 inline constexpr uint16_t responseBit = 0x8000;
 
 // Service IDs
@@ -69,8 +69,9 @@ inline void initResponse(std::span<uint8_t> resp,
     std::memcpy(resp.data(), &rspHdr, sizeof(rspHdr));
 }
 
-// Initialize a ROM response header — ROM service does NOT set the response
-// bit (0x8000). The HPE reference echoes the command value unchanged.
+// Initialize a ROM response header. ROM service does NOT set the
+// response bit (0x8000). The HPE reference echoes the command value
+// unchanged.
 inline void initRomResponse(std::span<uint8_t> resp,
                             const ChifPktHeader& reqHdr, uint16_t respSize)
 {
@@ -126,7 +127,7 @@ class Channel
     }
 };
 
-// Service handler interface — one per service_id.
+// Service handler interface: one per service_id.
 class ServiceHandler
 {
   public:

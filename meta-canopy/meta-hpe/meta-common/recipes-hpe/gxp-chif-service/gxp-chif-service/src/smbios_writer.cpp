@@ -21,7 +21,8 @@ void SmbiosWriter::begin()
 
 void SmbiosWriter::addRecord(std::span<const uint8_t> record)
 {
-    // HPE ROM blob format: uint32 count, then count × (uint16 size + SMBIOS record).
+    // HPE ROM blob format: uint32 count, then count repetitions of a
+    // uint16 size followed by an SMBIOS record.
     // Strip the wrapper and extract raw SMBIOS records for smbios-mdr.
     if (record.size() < 6)
     {
