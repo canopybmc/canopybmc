@@ -7,8 +7,8 @@ Upstream-Status: Pending
 Signed-off-by: Pedro Maione <pedro.maione@9elements.com>
 Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
 ---
- .../bindings/ipmi/hpe,gxp-kcs-bmc.yaml        | 63 +++++++++++++++++++
- 1 file changed, 63 insertions(+)
+ .../bindings/ipmi/hpe,gxp-kcs-bmc.yaml        | 72 +++++++++++++++++++
+ 1 file changed, 72 insertions(+)
  create mode 100644 Documentation/devicetree/bindings/ipmi/hpe,gxp-kcs-bmc.yaml
 
 diff --git a/Documentation/devicetree/bindings/ipmi/hpe,gxp-kcs-bmc.yaml b/Documentation/devicetree/bindings/ipmi/hpe,gxp-kcs-bmc.yaml
@@ -16,7 +16,7 @@ new file mode 100644
 index 000000000000..892ac21bee98
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/ipmi/hpe,gxp-kcs-bmc.yaml
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,72 @@
 +# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 +%YAML 1.2
 +---
@@ -42,7 +42,16 @@ index 000000000000..892ac21bee98
 +    maxItems: 1
 +
 +  interrupts:
-+    maxItems: 1
++    minItems: 1
++    items:
++      - description: KCS input buffer full interrupt
++      - description: Host platform reset event, which clears the LPC activation
++
++  interrupt-names:
++    minItems: 1
++    items:
++      - const: kcs
++      - const: host-reset
 +
 +  kcs-chan:
 +    description: KCS logical channel number. Must be 1.
