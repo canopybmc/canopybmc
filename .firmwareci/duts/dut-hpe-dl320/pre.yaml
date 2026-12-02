@@ -119,18 +119,18 @@ pre-stage:
       recursive: true
 
   - cmd: shell
-    name: Flash original NVRAM to DUT
+    name: Flash host-reserved to DUT
     options:
       on-failure: continue
     transport: *bmc_ssh
     parameters:
-      command: "flashcp -v /tmp/[[storage.dl320g11_nvram.rom]] /dev/mtd/host-reserved"
+      command: "flashcp -v /tmp/[[storage.dl320g11_nvram.host_reserved]] /dev/mtd/host-reserved"
 
   - cmd: shell
-    name: Copy EVs to CHIF path
+    name: Flash nvram to DUT
     transport: *bmc_ssh
     parameters:
-      command: "cp /tmp/[[storage.dl320g11_nvram.evs]] /var/lib/chif/evs.dat"
+      command: "flashcp -v /tmp/[[storage.dl320g11_nvram.nvram]] /dev/mtd/nvram"
 
   - cmd: shell
     name: Restart CHIF service
