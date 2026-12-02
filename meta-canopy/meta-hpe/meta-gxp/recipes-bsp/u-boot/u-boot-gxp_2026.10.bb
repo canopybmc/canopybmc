@@ -15,6 +15,7 @@ SRC_URI = "git://github.com/openbmc/u-boot.git;branch=v2026.10-openbmc;protocol=
 SRC_URI += "file://${HPE_SIGNING_KEY}"
 SRC_URI += "file://gxp.cfg"
 SRC_URI += "file://0001-net-add-HPE-GXP-UMAC-ethernet-driver.patch"
+SRC_URI += "file://0002-board-hpe-gxp-expose-server-id-via-device-tree.patch"
 
 UBOOT_INITIAL_ENV = "u-boot-initial-env"
 
