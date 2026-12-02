@@ -177,7 +177,7 @@ int main()
 
     EvStoreObject evStoreObject(bus, evStorage);
 
-    // Boot configuration bridges (D-Bus <-> EV store).
+    // Boot configuration bridges between D-Bus and the EV store.
     chif::BootService bootService(bus, evStorage);
     chif::BiosConfigService biosConfigService(bus, evStorage);
 

@@ -21,7 +21,7 @@ class RomServiceTest : public ::testing::Test
         testDir_ = std::filesystem::temp_directory_path() / "chif_test_rom";
         std::filesystem::create_directories(testDir_);
         writer_ = std::make_unique<SmbiosWriter>(testDir_);
-        // nullptr MdrBridge — no D-Bus in tests
+        // nullptr MdrBridge, as tests run without D-Bus.
         service_ = std::make_unique<RomService>(*writer_, nullptr);
     }
 
@@ -169,7 +169,7 @@ TEST_F(RomServiceTest, EndCommandFinalizesFile)
 
 TEST_F(RomServiceTest, FullSequence)
 {
-    // Simulate the full BIOS sequence: begin -> record -> record -> end
+    // Simulate the full BIOS sequence: begin, record, record, end
 
     // Begin
     auto beginReq = makeRequest(romCmdBegin, {}, 1);

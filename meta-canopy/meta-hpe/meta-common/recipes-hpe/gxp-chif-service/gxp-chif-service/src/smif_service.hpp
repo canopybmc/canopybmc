@@ -111,7 +111,7 @@ inline constexpr uint16_t smifCmdPlatDefV2Download = 0x0206;
 inline constexpr uint16_t smifCmdPlatDefV2End = 0x0207;
 
 // ---------------------------------------------------------------------------
-// SmifService — handler for service_id 0x00.
+// SmifService: handler for service_id 0x00.
 // ---------------------------------------------------------------------------
 class SmifService : public ServiceHandler
 {
@@ -172,7 +172,7 @@ class SmifService : public ServiceHandler
     int handleIPv6Config(const ChifPktHeader& hdr, std::span<uint8_t> response);
 
     static std::string readDtString(const char* path);
-    // "HPE ProLiant DL365 Gen11" -> "DL365G11"
+    // Maps "HPE ProLiant DL365 Gen11" to "DL365G11".
     static std::string deriveShortProductId(const std::string& model);
 
     // Response helpers

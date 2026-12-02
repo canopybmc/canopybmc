@@ -56,7 +56,7 @@ std::string SmifService::deriveShortProductId(const std::string& model)
         s.erase(0, prefix.size());
     }
 
-    // " Gen11" -> "G11", " Gen12" -> "G12"
+    // " Gen11" becomes "G11", " Gen12" becomes "G12".
     auto genPos = s.find(" Gen");
     if (genPos != std::string::npos)
     {
@@ -367,7 +367,7 @@ int SmifService::handleEvState(const ChifPktHeader& hdr,
 int SmifService::handleGetEvAuthStatus(const ChifPktHeader& hdr,
                                        std::span<uint8_t> response)
 {
-    // Return "all authenticated" — matches HPE's OpenBMC behavior.
+    // Return "all authenticated", matching HPE's OpenBMC behavior.
     // HPE returns hardcoded values without performing real verification.
     // pkt_812d is 124 bytes of payload.
     constexpr size_t authPayloadSize = 124;
@@ -638,7 +638,7 @@ int SmifService::handleSecurityStateSet(const ChifPktHeader& hdr,
                                         std::span<const uint8_t> reqPayload,
                                         std::span<uint8_t> response)
 {
-    // BIOS sends its security state value -- accept and log it.
+    // The BIOS sends its security state value. Accept and log it.
     uint32_t secState = 0;
     if (reqPayload.size() >= sizeof(secState))
     {
@@ -721,7 +721,7 @@ int SmifService::handleFieldAccess(const ChifPktHeader& hdr,
 }
 
 // ---------------------------------------------------------------------------
-// SmifService::handle — main dispatch
+// SmifService::handle: main dispatch
 // ---------------------------------------------------------------------------
 int SmifService::handle(std::span<const uint8_t> request,
                         std::span<uint8_t> response)
