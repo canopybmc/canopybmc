@@ -4,7 +4,7 @@
 
 #include "channel.hpp"
 #include "protocol.hpp"
-#include "wire.hpp"
+#include "trace.hpp"
 
 #include <systemd/sd-event.h>
 
@@ -52,40 +52,29 @@ std::optional<std::span<const uint8_t>> ChifDaemon::process(
     auto req = parseRequest(request);
     if (!req)
     {
-        lg2::warning("CHIF: dropping short packet of {SIZE} bytes", "SIZE",
-                     request.size());
+        lg2::warning("CHIF: dropping short packet of {SIZE} bytes\n{DATA}",
+                     "SIZE", request.size(), "DATA", hexdump(request));
         return std::nullopt;
     }
     const auto& hdr = req->header;
-
-    lg2::debug("CHIF RX: svc={SVC} cmd={CMD} seq={SEQ} size={SZ}", "SVC",
-               lg2::hex, hdr.serviceId, "CMD", lg2::hex, hdr.command, "SEQ",
-               hdr.sequence, "SZ", request.size());
+    packetStats.received(hdr, request);
 
     auto* handler = findHandler(hdr.serviceId);
     if (handler == nullptr)
     {
-        lg2::warning("CHIF: dropping svc={SVC} cmd={CMD}: {ERR}", "SVC",
-                     lg2::hex, hdr.serviceId, "CMD", lg2::hex, hdr.command,
-                     "ERR", toString(Error::noHandler));
+        packetStats.dropped(hdr, Error::noHandler);
         return std::nullopt;
     }
 
     auto size = handler->handle(*req, tx);
     if (!size)
     {
-        lg2::warning("CHIF {SERVICE}: dropping cmd={CMD}: {ERR}", "SERVICE",
-                     handler->name(), "CMD", lg2::hex, hdr.command, "ERR",
-                     toString(size.error()));
+        packetStats.dropped(hdr, size.error());
         return std::nullopt;
     }
 
     auto reply = std::span<const uint8_t>(tx).first(*size);
-    wire::ByteReader r(reply);
-    const auto rsp = Header::decode(r);
-    lg2::debug("CHIF TX: svc={SVC} cmd={CMD} seq={SEQ} size={SZ}", "SVC",
-               lg2::hex, rsp.serviceId, "CMD", lg2::hex, rsp.command, "SEQ",
-               rsp.sequence, "SZ", reply.size());
+    packetStats.replied(hdr, reply);
     return reply;
 }
 

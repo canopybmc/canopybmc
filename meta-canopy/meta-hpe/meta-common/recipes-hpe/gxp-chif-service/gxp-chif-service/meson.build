@@ -17,6 +17,7 @@ sdbusplus_dep = dependency('sdbusplus')
 phosphor_dbus_dep = dependency('phosphor-dbus-interfaces')
 phosphor_logging_dep = dependency('phosphor-logging')
 zlib_dep = dependency('zlib')
+cli11_dep = dependency('CLI11')
 
 systemd_system_unit_dir = systemd_dep.get_variable(
     'systemdsystemunitdir',
@@ -68,6 +69,7 @@ chif_core = static_library(
     'src/smif_platdef.cpp',
     'src/smif_service.cpp',
     'src/sram_regions.cpp',
+    'src/trace.cpp',
     'src/uefi_fv.cpp',
     'src/utils.cpp',
     dependencies: core_deps,
@@ -82,7 +84,7 @@ chif_core_dep = declare_dependency(
 executable(
     'chif',
     'src/main.cpp',
-    dependencies: chif_core_dep,
+    dependencies: [chif_core_dep, cli11_dep],
     install: true,
     install_dir: get_option('bindir'),
 )

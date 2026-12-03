@@ -148,6 +148,20 @@ TEST_F(DaemonTest, RoutesToHandlerAndSendsReply)
     EXPECT_EQ(rsp[10], 3);
 }
 
+TEST_F(DaemonTest, CountsPackets)
+{
+    channel->enqueue(makePacket(0x42, 0x0007, {}));
+    channel->enqueue(makePacket(0x42, 0xdead, {}));
+    channel->enqueue(makePacket(0x43, 0x0001, {}));
+    while (daemon->pump())
+    {}
+
+    const auto& stats = daemon->stats();
+    EXPECT_EQ(stats.find(0x42, 0x0007)->replied, 1U);
+    EXPECT_EQ(stats.find(0x42, 0xdead)->dropped, 1U);
+    EXPECT_EQ(stats.find(0x43, 0x0001)->dropped, 1U);
+}
+
 TEST_F(DaemonTest, NothingPending)
 {
     EXPECT_FALSE(daemon->pump());

@@ -4,6 +4,7 @@
 
 #include "channel.hpp"
 #include "protocol.hpp"
+#include "trace.hpp"
 
 #include <systemd/sd-event.h>
 
@@ -41,6 +42,11 @@ class ChifDaemon
     // Returns false if no packet was pending.
     bool pump();
 
+    PacketStats& stats() noexcept
+    {
+        return packetStats;
+    }
+
     // Runs the packet loop on the given event loop until it exits.
     void run(sd_event* event);
 
@@ -53,6 +59,7 @@ class ChifDaemon
     std::unique_ptr<Channel> channel;
     std::vector<std::unique_ptr<ServiceHandler>> handlers;
     sd_event_source* ioSource = nullptr;
+    PacketStats packetStats;
 
     std::array<uint8_t, maxPacketSize> rx{};
     std::array<uint8_t, maxPacketSize> tx{};
