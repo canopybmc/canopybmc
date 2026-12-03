@@ -47,10 +47,10 @@ GetSubTreeResponse getSubtree(sdbusplus::bus_t& bus,
 
 std::optional<uint32_t> parseV4(const std::string& s)
 {
-    uint32_t out = 0;
+    in_addr out{};
     if (!s.empty() && inet_pton(AF_INET, s.c_str(), &out) == 1)
     {
-        return out;
+        return ntohl(out.s_addr);
     }
     return std::nullopt;
 }
@@ -93,7 +93,7 @@ std::optional<std::array<uint8_t, 6>> parseMac(std::string_view s)
 uint32_t prefixToMask4(uint8_t prefix)
 {
     prefix = std::min<uint8_t>(prefix, 32);
-    return htonl(static_cast<uint32_t>(~uint64_t{0} << (32 - prefix)));
+    return static_cast<uint32_t>(~uint64_t{0} << (32 - prefix));
 }
 
 } // namespace chif

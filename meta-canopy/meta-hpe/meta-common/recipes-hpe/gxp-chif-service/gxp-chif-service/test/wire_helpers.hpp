@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -88,6 +89,16 @@ inline uint32_t le32(std::span<const uint8_t> b, size_t off)
 {
     return uint32_t(b[off]) | (uint32_t(b[off + 1]) << 8) |
            (uint32_t(b[off + 2]) << 16) | (uint32_t(b[off + 3]) << 24);
+}
+
+inline std::string stringAt(std::span<const uint8_t> b, size_t off)
+{
+    std::string out;
+    for (size_t i = off; i < b.size() && b[i] != 0; ++i)
+    {
+        out.push_back(static_cast<char>(b[i]));
+    }
+    return out;
 }
 
 // Runs one request packet through a handler. Returns the reply size, or -1

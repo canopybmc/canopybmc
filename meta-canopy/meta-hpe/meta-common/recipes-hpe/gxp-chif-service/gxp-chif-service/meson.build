@@ -54,6 +54,7 @@ chif_core = static_library(
     'src/health_service.cpp',
     'src/mdr_bridge.cpp',
     'src/net_config.cpp',
+    'src/net_packets.cpp',
     'src/platdef_extract.cpp',
     'src/platdef_query.cpp',
     'src/protocol.cpp',
