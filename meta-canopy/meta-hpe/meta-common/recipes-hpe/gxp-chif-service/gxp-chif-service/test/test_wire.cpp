@@ -148,6 +148,20 @@ TEST(ByteWriter, PatchBeyondWrittenFails)
     EXPECT_FALSE(w.ok());
 }
 
+TEST(ByteWriter, ReserveClaimsRange)
+{
+    std::array<uint8_t, 4> buf{};
+    ByteWriter w(buf);
+    w.u8(1);
+    auto region = w.reserve(2);
+    ASSERT_EQ(region.size(), 2U);
+    region[1] = 7;
+    w.u8(9);
+    EXPECT_EQ(buf, (std::array<uint8_t, 4>{1, 0, 7, 9}));
+    EXPECT_TRUE(w.reserve(2).empty());
+    EXPECT_FALSE(w.ok());
+}
+
 struct Pair
 {
     static constexpr size_t wireSize = 3;

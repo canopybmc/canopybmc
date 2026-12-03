@@ -7,37 +7,28 @@
 
 #include <phosphor-logging/lg2.hpp>
 
-#include <algorithm>
-#include <array>
-#include <bit>
 #include <cstdint>
-#include <cstring>
-#include <memory>
 
 namespace chif
 {
 
 void SmifService::platDefDownload(const Request& req, Writer& writer)
 {
-    auto query = std::make_unique<PlatDefPacket>();
-    if (!req.payload.empty())
+    const PlatDefRequest query(PlatDefRequest::decode(req.payload));
+    const auto result = queryPlatDef(platDef, query, writer);
+
+    if (result.rc == PlatDefRc::busy || result.rc == PlatDefRc::badRequest)
     {
-        std::memcpy(query.get(), req.payload.data(),
-                    std::min(req.payload.size(), sizeof(PlatDefPacket)));
+        lg2::warning("PlatDef: op {OP} failed with {RC}", "OP", query.op, "RC",
+                     static_cast<uint32_t>(result.rc));
+        return;
     }
 
-    auto rsp = std::make_unique<PlatDefPacket>();
-    queryPlatDef(platDef, *query, *rsp);
-
-    PlatDefRc rc(static_cast<PlatDefRc>(rsp->errorCode));
-    if (rc == PlatDefRc::busy || rc == PlatDefRc::badRequest)
-    {
-        lg2::warning("PlatDef: op {OP} failed with {RC}", "OP", query->op, "RC",
-                     rsp->errorCode);
-    }
-
-    writer.bytes(
-        std::bit_cast<std::array<uint8_t, sizeof(PlatDefPacket)>>(*rsp));
+    lg2::debug("PlatDef: op {OP} record {ID} -> {RC}, {COUNT} entries, "
+               "{BYTES} bytes",
+               "OP", query.op, "ID", lg2::hex, query.recordId, "RC",
+               static_cast<uint32_t>(result.rc), "COUNT", result.count, "BYTES",
+               result.dataSize);
 }
 
 } // namespace chif

@@ -195,6 +195,13 @@ class ByteWriter
         return *this;
     }
 
+    // Claims the next n bytes for the caller to fill, e.g. through a nested
+    // ByteWriter. Returns an empty span on overflow.
+    constexpr std::span<uint8_t> reserve(size_t n) noexcept
+    {
+        return take(n);
+    }
+
     // Overwrites an already written value, e.g. a length known only at the
     // end. Fails if the range was not written yet.
     template <Integer T>

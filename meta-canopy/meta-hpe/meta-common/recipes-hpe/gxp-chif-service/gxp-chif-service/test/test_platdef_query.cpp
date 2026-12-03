@@ -2,16 +2,20 @@
 // Copyright (C) 2026 9elements GmbH
 
 #include "platdef_query.hpp"
+#include "wire.hpp"
+#include "wire_helpers.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
-#include <memory>
+#include <span>
 #include <vector>
 
 #include <gtest/gtest.h>
 
-using namespace chif;
+namespace chif
+{
 
 namespace
 {
@@ -42,18 +46,79 @@ std::vector<uint8_t> makePlatDef()
     return blob;
 }
 
-uint16_t get16(const PlatDefPacket& p, size_t off)
+struct Query
 {
-    uint16_t v = 0;
-    std::memcpy(&v, p.data.data() + off, sizeof(v));
-    return v;
+    uint16_t op = 0;
+    uint16_t recordId = 0;
+    uint32_t timestamp = 0;
+    uint16_t count = 0;
+    std::vector<std::array<uint16_t, 3>> entries; // {record ID, offset, length}
+
+    void add(uint16_t id, uint16_t off, uint16_t len)
+    {
+        entries.push_back({id, off, len});
+        count = static_cast<uint16_t>(entries.size());
+    }
+};
+
+// Reply payload accessors
+struct Reply
+{
+    std::vector<uint8_t> b;
+
+    uint32_t rc() const
+    {
+        return test::le32(b, 0);
+    }
+    uint16_t op() const
+    {
+        return test::le16(b, 4);
+    }
+    uint32_t dataSize() const
+    {
+        return test::le32(b, 8);
+    }
+    uint32_t timestamp() const
+    {
+        return test::le32(b, 16);
+    }
+    uint16_t count() const
+    {
+        return test::le16(b, 22);
+    }
+    uint8_t data(size_t i) const
+    {
+        return b.at(platDefHeaderSize + i);
+    }
+    uint16_t get16(size_t off) const
+    {
+        return test::le16(b, platDefHeaderSize + off);
+    }
+};
+
+Reply run(std::span<const uint8_t> platDef, const Query& q)
+{
+    test::PacketBuilder p;
+    p.u32(0).u16(q.op).u16(0).u32(0).u32(0).u32(q.timestamp);
+    p.u16(q.recordId).u16(q.count);
+    for (const auto& [id, off, len] : q.entries)
+    {
+        p.u16(id).u16(off).u16(len);
+    }
+    p.zeros(platDefPacketSize - p.get().size());
+
+    // Pre-fill to catch bytes the query does not write.
+    Reply rsp{std::vector<uint8_t>(platDefPacketSize, 0xee)};
+    wire::ByteWriter writer(rsp.b);
+    queryPlatDef(platDef, PlatDefRequest::decode(p.get()), writer);
+    EXPECT_TRUE(writer.ok());
+    EXPECT_EQ(writer.size(), platDefPacketSize);
+    return rsp;
 }
 
-void putRequest(PlatDefPacket& p, size_t i, uint16_t id, uint16_t off,
-                uint16_t len)
+constexpr auto rc(PlatDefRc r)
 {
-    PlatDefDataRequest r{id, off, len};
-    std::memcpy(p.data.data() + i * sizeof(r), &r, sizeof(r));
+    return static_cast<uint32_t>(r);
 }
 
 } // namespace
@@ -62,141 +127,150 @@ class PlatDefQueryTest : public ::testing::Test
 {
   protected:
     std::vector<uint8_t> platDef = makePlatDef();
-    std::unique_ptr<PlatDefPacket> req = std::make_unique<PlatDefPacket>();
-    std::unique_ptr<PlatDefPacket> rsp = std::make_unique<PlatDefPacket>();
+    Query q;
 };
 
 TEST_F(PlatDefQueryTest, ByTypeWithoutOffsetsListsRecordIds)
 {
-    req->op = platDefOpDownloadByType;
-    req->recordId = typeSystemDevice;
-    req->timestamp = 0x1234;
+    q.op = platDefOpDownloadByType;
+    q.recordId = typeSystemDevice;
+    q.timestamp = 0x1234;
 
-    queryPlatDef(platDef, *req, *rsp);
+    auto rsp = run(platDef, q);
 
-    EXPECT_EQ(rsp->errorCode, 0U);
-    EXPECT_EQ(rsp->op, platDefOpDownloadByType);
-    EXPECT_EQ(rsp->timestamp, 0x1234U);
-    ASSERT_EQ(rsp->count, 2);
-    EXPECT_EQ(rsp->dataSize, 8U);
-    EXPECT_EQ(get16(*rsp, 0), 0x0153);
-    EXPECT_EQ(get16(*rsp, 2), 0);
-    EXPECT_EQ(get16(*rsp, 4), 0x0155);
-    EXPECT_EQ(get16(*rsp, 6), 0);
+    EXPECT_EQ(rsp.rc(), 0U);
+    EXPECT_EQ(rsp.op(), platDefOpDownloadByType);
+    EXPECT_EQ(rsp.timestamp(), 0x1234U);
+    ASSERT_EQ(rsp.count(), 2);
+    EXPECT_EQ(rsp.dataSize(), 8U);
+    EXPECT_EQ(rsp.get16(0), 0x0153);
+    EXPECT_EQ(rsp.get16(2), 0);
+    EXPECT_EQ(rsp.get16(4), 0x0155);
+    EXPECT_EQ(rsp.get16(6), 0);
 }
 
 TEST_F(PlatDefQueryTest, ByTypeWithOffsetsReturnsDataPerRecord)
 {
-    req->op = platDefOpDownloadByType;
-    req->recordId = typeSystemDevice;
-    req->count = 1;
-    putRequest(*req, 0, 0, 0x40, 4);
+    q.op = platDefOpDownloadByType;
+    q.recordId = typeSystemDevice;
+    q.add(0, 0x40, 4);
 
-    queryPlatDef(platDef, *req, *rsp);
+    auto rsp = run(platDef, q);
 
-    EXPECT_EQ(rsp->errorCode, 0U);
-    ASSERT_EQ(rsp->count, 2);
-    EXPECT_EQ(rsp->dataSize, 16U);
-    EXPECT_EQ(get16(*rsp, 8), 0x0155);
-    EXPECT_EQ(get16(*rsp, 10), 0x40);
-    EXPECT_EQ(rsp->data[12], 0x04);
-    EXPECT_EQ(rsp->data[13], 0x15);
-    EXPECT_EQ(rsp->data[14], 0xc0);
-    EXPECT_EQ(rsp->data[15], 0xa0);
+    EXPECT_EQ(rsp.rc(), 0U);
+    ASSERT_EQ(rsp.count(), 2);
+    EXPECT_EQ(rsp.dataSize(), 16U);
+    EXPECT_EQ(rsp.get16(8), 0x0155);
+    EXPECT_EQ(rsp.get16(10), 0x40);
+    EXPECT_EQ(rsp.data(12), 0x04);
+    EXPECT_EQ(rsp.data(13), 0x15);
+    EXPECT_EQ(rsp.data(14), 0xc0);
+    EXPECT_EQ(rsp.data(15), 0xa0);
 }
 
 TEST_F(PlatDefQueryTest, SpecificReturnsRequestedBytes)
 {
-    req->op = platDefOpDownloadSpecific;
-    req->count = 1;
-    putRequest(*req, 0, 0x0155, 0x40, 4);
+    q.op = platDefOpDownloadSpecific;
+    q.add(0x0155, 0x40, 4);
 
-    queryPlatDef(platDef, *req, *rsp);
+    auto rsp = run(platDef, q);
 
-    EXPECT_EQ(rsp->errorCode, 0U);
-    ASSERT_EQ(rsp->count, 1);
-    EXPECT_EQ(rsp->dataSize, 8U);
-    EXPECT_EQ(get16(*rsp, 0), 0x0155);
-    EXPECT_EQ(get16(*rsp, 2), 0x40);
-    EXPECT_EQ(rsp->data[4], 0x04);
-    EXPECT_EQ(rsp->data[5], 0x15);
-    EXPECT_EQ(rsp->data[6], 0xc0);
-    EXPECT_EQ(rsp->data[7], 0xa0);
+    EXPECT_EQ(rsp.rc(), 0U);
+    ASSERT_EQ(rsp.count(), 1);
+    EXPECT_EQ(rsp.dataSize(), 8U);
+    EXPECT_EQ(rsp.get16(0), 0x0155);
+    EXPECT_EQ(rsp.get16(2), 0x40);
+    EXPECT_EQ(rsp.data(4), 0x04);
+    EXPECT_EQ(rsp.data(5), 0x15);
+    EXPECT_EQ(rsp.data(6), 0xc0);
+    EXPECT_EQ(rsp.data(7), 0xa0);
 }
 
 TEST_F(PlatDefQueryTest, SpecificSkipsUnknownRecords)
 {
-    req->op = platDefOpDownloadSpecific;
-    req->count = 2;
-    putRequest(*req, 0, 0x0999, 0x40, 4);
-    putRequest(*req, 1, 0x0153, 0x40, 2);
+    q.op = platDefOpDownloadSpecific;
+    q.add(0x0999, 0x40, 4);
+    q.add(0x0153, 0x40, 2);
 
-    queryPlatDef(platDef, *req, *rsp);
+    auto rsp = run(platDef, q);
 
-    EXPECT_EQ(rsp->errorCode, 0U);
-    ASSERT_EQ(rsp->count, 1);
-    EXPECT_EQ(rsp->dataSize, 6U);
-    EXPECT_EQ(get16(*rsp, 0), 0x0153);
-    EXPECT_EQ(rsp->data[4], 0x01);
-    EXPECT_EQ(rsp->data[5], 0x23);
+    EXPECT_EQ(rsp.rc(), 0U);
+    ASSERT_EQ(rsp.count(), 1);
+    EXPECT_EQ(rsp.dataSize(), 6U);
+    EXPECT_EQ(rsp.get16(0), 0x0153);
+    EXPECT_EQ(rsp.data(4), 0x01);
+    EXPECT_EQ(rsp.data(5), 0x23);
 }
 
 TEST_F(PlatDefQueryTest, SpecificZeroFillsPastRecordEnd)
 {
-    req->op = platDefOpDownloadSpecific;
-    req->count = 1;
-    putRequest(*req, 0, 0x0155, 0x9e, 4);
+    q.op = platDefOpDownloadSpecific;
+    q.add(0x0155, 0x9e, 4);
 
-    queryPlatDef(platDef, *req, *rsp);
+    auto rsp = run(platDef, q);
 
-    ASSERT_EQ(rsp->count, 1);
-    EXPECT_EQ(rsp->dataSize, 8U);
-    EXPECT_EQ(rsp->data[6], 0);
-    EXPECT_EQ(rsp->data[7], 0);
+    ASSERT_EQ(rsp.count(), 1);
+    EXPECT_EQ(rsp.dataSize(), 8U);
+    EXPECT_EQ(rsp.data(6), 0);
+    EXPECT_EQ(rsp.data(7), 0);
 }
 
 TEST_F(PlatDefQueryTest, SpecificRejectsBadCounts)
 {
-    req->op = platDefOpDownloadSpecific;
-    queryPlatDef(platDef, *req, *rsp);
-    EXPECT_EQ(rsp->errorCode, static_cast<uint32_t>(PlatDefRc::badRequest));
+    q.op = platDefOpDownloadSpecific;
+    EXPECT_EQ(run(platDef, q).rc(), rc(PlatDefRc::badRequest));
 
-    req->count = platDefMaxRequests + 1;
-    queryPlatDef(platDef, *req, *rsp);
-    EXPECT_EQ(rsp->errorCode, static_cast<uint32_t>(PlatDefRc::badRequest));
+    q.count = platDefMaxRequests + 1;
+    EXPECT_EQ(run(platDef, q).rc(), rc(PlatDefRc::badRequest));
 }
 
 TEST_F(PlatDefQueryTest, SpecificRejectsReplyOverflow)
 {
-    req->op = platDefOpDownloadSpecific;
-    req->count = 2;
-    putRequest(*req, 0, 0x0155, 0, 2000);
-    putRequest(*req, 1, 0x0155, 0, 2000);
+    q.op = platDefOpDownloadSpecific;
+    q.add(0x0155, 0, 2000);
+    q.add(0x0155, 0, 2000);
 
-    queryPlatDef(platDef, *req, *rsp);
+    auto rsp = run(platDef, q);
 
-    EXPECT_EQ(rsp->errorCode, static_cast<uint32_t>(PlatDefRc::badRequest));
-    EXPECT_EQ(rsp->count, 0);
-    EXPECT_EQ(rsp->dataSize, 0U);
+    EXPECT_EQ(rsp.rc(), rc(PlatDefRc::badRequest));
+    EXPECT_EQ(rsp.count(), 0);
+    EXPECT_EQ(rsp.dataSize(), 0U);
+    // The entries written before the overflow are cleared again.
+    for (size_t i = 0; i < platDefDataSize; ++i)
+    {
+        ASSERT_EQ(rsp.data(i), 0) << i;
+    }
 }
 
 TEST_F(PlatDefQueryTest, NoPlatDefReportsBusy)
 {
-    req->op = platDefOpDownloadByType;
-    req->recordId = typeSystemDevice;
+    q.op = platDefOpDownloadByType;
+    q.recordId = typeSystemDevice;
 
-    queryPlatDef({}, *req, *rsp);
+    auto rsp = run({}, q);
 
-    EXPECT_EQ(rsp->errorCode, static_cast<uint32_t>(PlatDefRc::busy));
-    EXPECT_EQ(rsp->count, 0);
+    EXPECT_EQ(rsp.rc(), rc(PlatDefRc::busy));
+    EXPECT_EQ(rsp.count(), 0);
 }
 
 TEST_F(PlatDefQueryTest, OtherOpsReportNoMoreRecords)
 {
-    req->op = 0x07;
+    q.op = 0x07;
 
-    queryPlatDef(platDef, *req, *rsp);
+    auto rsp = run(platDef, q);
 
-    EXPECT_EQ(rsp->errorCode, static_cast<uint32_t>(PlatDefRc::noMoreRecords));
-    EXPECT_EQ(rsp->op, 0x07);
+    EXPECT_EQ(rsp.rc(), rc(PlatDefRc::noMoreRecords));
+    EXPECT_EQ(rsp.op(), 0x07);
 }
+
+TEST_F(PlatDefQueryTest, EmptyRequestGetsFullReply)
+{
+    std::vector<uint8_t> buf(platDefPacketSize, 0xee);
+    wire::ByteWriter writer(buf);
+    auto result = queryPlatDef(platDef, PlatDefRequest::decode({}), writer);
+    EXPECT_EQ(result.rc, PlatDefRc::noMoreRecords);
+    EXPECT_EQ(writer.size(), platDefPacketSize);
+    EXPECT_TRUE(std::ranges::none_of(buf, [](uint8_t b) { return b == 0xee; }));
+}
+
+} // namespace chif

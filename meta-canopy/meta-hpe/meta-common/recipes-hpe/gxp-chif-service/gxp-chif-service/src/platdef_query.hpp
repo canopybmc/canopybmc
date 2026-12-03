@@ -2,7 +2,8 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
-#include <array>
+#include "wire.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -24,35 +25,44 @@ enum class PlatDefRc : uint32_t
 inline constexpr size_t platDefDataSize = 4000;
 inline constexpr uint16_t platDefMaxRequests = 500;
 
-#pragma pack(push, 1)
+// SMIF 0x0200 request and reply payload:
+//   [u32 error][u16 op][u16 flags][u32 data size][u32 data offset]
+//   [u32 timestamp][u16 record ID][u16 count][4000 data]
+inline constexpr size_t platDefHeaderSize = 24;
+inline constexpr size_t platDefPacketSize = platDefHeaderSize + platDefDataSize;
 
-struct PlatDefPacket
+// For a by-type request, recordId is the record type. The data holds count
+// entries of [u16 record ID][u16 offset][u16 length], each requesting
+// length bytes at offset of a record.
+struct PlatDefRequest
 {
-    uint32_t errorCode;
-    uint16_t op;
-    uint16_t flags;
-    uint32_t dataSize;
-    uint32_t dataOffset;
-    uint32_t timestamp;
-    uint16_t recordId;
-    uint16_t count;
-    std::array<uint8_t, platDefDataSize> data;
+    uint16_t op = 0;
+    uint16_t flags = 0;
+    uint32_t dataOffset = 0;
+    uint32_t timestamp = 0;
+    uint16_t recordId = 0;
+    uint16_t count = 0;
+    std::span<const uint8_t> data;
+
+    // Missing fields of a short request read as zero.
+    static PlatDefRequest decode(std::span<const uint8_t> payload) noexcept;
 };
 
-struct PlatDefDataRequest
+struct PlatDefResult
 {
-    uint16_t recordId;
-    uint16_t offset;
-    uint16_t length;
+    PlatDefRc rc = PlatDefRc::ok;
+    uint32_t dataSize = 0;
+    uint16_t count = 0;
 };
 
-#pragma pack(pop)
-
-// Answer a request from the decompressed PlatDef records.
+// Answers a SMIF 0x0200 request from the decompressed PlatDef records and
+// writes the platDefPacketSize-byte reply payload into writer.
+//
 // Each reply entry is {u16 recordId, u16 offset, data}. The offset is
 // relative to the start of the record, including its header. For a
-// by-type request with count 0 the entries are {recordId, 0} only.
-void queryPlatDef(std::span<const uint8_t> platDef, const PlatDefPacket& req,
-                  PlatDefPacket& rsp);
+// by-type request with count 0 the entries are {recordId, 0} only. On an
+// error, the data is all zero.
+PlatDefResult queryPlatDef(std::span<const uint8_t> platDef,
+                           const PlatDefRequest& req, wire::ByteWriter& writer);
 
 } // namespace chif
