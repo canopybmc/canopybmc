@@ -29,6 +29,7 @@ tests = [
     'rom_service',
     'smbios_writer',
     'sram_regions',
+    'wire',
 ]
 
 foreach t : tests
