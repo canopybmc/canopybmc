@@ -122,32 +122,26 @@ void BiosConfigService::publish()
                "COUNT", evStorage.count());
 
     BaseBiosTable ours;
-    for (uint32_t i = 0; i < evStorage.count(); ++i)
+    for (const auto& entry : evStorage.entries())
     {
-        auto entry = evStorage.getByIndex(i);
-        if (!entry)
-        {
-            continue;
-        }
-
-        auto id = bootOptionId(entry->name);
+        auto id = bootOptionId(entry.name);
         if (!id)
         {
             lg2::debug("BIOS config: skipping non-boot EV {EV}", "EV",
-                       entry->name);
+                       entry.name);
             continue;
         }
 
-        auto name = parseBootOptionName(entry->data);
+        auto name = parseBootOptionName(entry.data);
         if (!name)
         {
             lg2::warning("BIOS config: cannot parse boot option {EV}", "EV",
-                         entry->name);
+                         entry.name);
             continue;
         }
 
         lg2::debug("BIOS config: Boot{ID} = '{NAME}' ({BYTES} bytes)", "ID",
-                   *id, "NAME", *name, "BYTES", entry->data.size());
+                   *id, "NAME", *name, "BYTES", entry.data.size());
         ours.emplace("Boot" + *id, makeStringAttribute(*name));
     }
 
