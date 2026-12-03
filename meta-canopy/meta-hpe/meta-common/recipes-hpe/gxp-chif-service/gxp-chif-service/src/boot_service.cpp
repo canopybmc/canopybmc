@@ -167,19 +167,14 @@ std::optional<uint16_t> BootService::resolveTarget(Sources source, Modes mode)
     }
 
     std::vector<std::pair<uint16_t, std::string>> options;
-    for (uint32_t i = 0; i < evStorage.count(); ++i)
+    for (const auto& entry : evStorage.entries())
     {
-        auto entry = evStorage.getByIndex(i);
-        if (!entry)
-        {
-            continue;
-        }
-        auto number = optionNumber(entry->name);
+        auto number = optionNumber(entry.name);
         if (!number)
         {
             continue;
         }
-        auto name = BiosConfigService::parseBootOptionName(entry->data);
+        auto name = BiosConfigService::parseBootOptionName(entry.data);
         if (!name)
         {
             continue;
@@ -212,8 +207,8 @@ bool BootService::applyOneTime(uint16_t option)
 
 bool BootService::applyPersistent(uint16_t option)
 {
-    auto entry = evStorage.getByName(bootOrderEvName);
-    if (!entry || entry->data.size() < 2)
+    const auto* entry = evStorage.find(bootOrderEvName);
+    if (entry == nullptr || entry->data.size() < 2)
     {
         lg2::error("Persistent boot: {EV} missing; cannot reorder "
                    "(host must boot once to publish it)",
@@ -235,10 +230,10 @@ bool BootService::applyPersistent(uint16_t option)
 
 void BootService::clearOneTime()
 {
-    if (evStorage.getByName(bootNextEvName))
+    if (evStorage.find(bootNextEvName) != nullptr)
     {
         applyingOverride = true;
-        bool ok = evStorage.del(bootNextEvName);
+        bool ok = evStorage.remove(bootNextEvName).has_value();
         applyingOverride = false;
         if (ok)
         {
@@ -261,7 +256,7 @@ void BootService::onEvChanged(std::string_view name)
     {
         return; // unrelated EV
     }
-    if (evStorage.getByName(bootNextEvName))
+    if (evStorage.find(bootNextEvName) != nullptr)
     {
         return; // not consumed yet
     }
