@@ -3,7 +3,7 @@
 #pragma once
 
 #include "ev_storage.hpp"
-#include "packet.hpp"
+#include "protocol.hpp"
 
 #include <sdbusplus/bus.hpp>
 
@@ -55,36 +55,37 @@ inline constexpr uint16_t smifCmdEvStats = 0x0132;
 inline constexpr uint16_t smifCmdEvState = 0x0133;
 
 // EV operation flags (for 0x012C SetDeleteEv)
-inline constexpr uint8_t evFlagSet = 0x01;
-inline constexpr uint8_t evFlagDelete = 0x02;
-inline constexpr uint8_t evFlagDeleteAll = 0x04;
+inline constexpr uint8_t evFlagSet = (1U << 0);
+inline constexpr uint8_t evFlagDelete = (1U << 1);
+inline constexpr uint8_t evFlagDeleteAll = (1U << 2);
 
-// Field access operation codes (0x0153)
+// Field access operation codes
+// keep the order!
 enum class FieldOp : uint32_t
 {
     readSN = 1,
-    writeSN = 2,
-    readProdId = 3,
-    writeProdId = 4,
-    readPcaNum = 5,
-    writePcaNum = 6,
-    readPcaPart = 7,
-    writePcaPart = 8,
-    readCrBrand = 9,
-    readCrProdId = 10,
-    writeCrProdId = 11,
+    writeSN,
+    readProdId,
+    writeProdId,
+    readPcaNum,
+    writePcaNum,
+    readPcaPart,
+    writePcaPart,
+    readCrBrand,
+    readCrProdId,
+    writeCrProdId,
 };
 
 // Security state values (from HPE pkt_8139 comment / event descriptors)
 enum class SecurityState : uint8_t
 {
-    error = 0,
-    factory = 1,
-    wipe = 2,
-    production = 3,
-    highSecurity = 4,
-    fips = 5,
-    suiteB = 6, // aka CNSA
+    error,
+    factory,
+    wipe,
+    production,
+    highSecurity,
+    fips,
+    suiteB, // aka CNSA
 };
 
 // Event logging
@@ -99,82 +100,61 @@ inline constexpr uint16_t smifCmdPlatDefV2Query = 0x0205;
 inline constexpr uint16_t smifCmdPlatDefV2Download = 0x0206;
 inline constexpr uint16_t smifCmdPlatDefV2End = 0x0207;
 
-// ---------------------------------------------------------------------------
-// SmifService: handler for service_id 0x00.
-// ---------------------------------------------------------------------------
 class SmifService : public ServiceHandler
 {
   public:
-    explicit SmifService(sdbusplus::bus_t* bus = nullptr,
-                         EvStorage* evStorage = nullptr,
+    explicit SmifService(EvStorage& evStorage, sdbusplus::bus_t* bus = nullptr,
                          std::unordered_map<uint8_t, int> segmentBusMap = {},
                          std::string netInterface = "eth0");
 
-    int handle(std::span<const uint8_t> request,
-               std::span<uint8_t> response) override;
+    HandlerResult handle(const Request& req, std::span<uint8_t> reply) override;
 
-    uint8_t serviceId() const override
+    uint8_t serviceId() const noexcept override
     {
         return smifServiceId;
+    }
+
+    std::string_view name() const noexcept override
+    {
+        return "SMIF";
     }
 
     void setSegmentBusMap(std::unordered_map<uint8_t, int> segmentBusMap);
     void setPlatDef(std::vector<uint8_t> table);
 
   private:
-    // EV command handlers
-    int handleGetEvByIndex(const ChifPktHeader& hdr,
-                           std::span<const uint8_t> reqPayload,
-                           std::span<uint8_t> response);
-    int handleSetDeleteEv(const ChifPktHeader& hdr,
-                          std::span<const uint8_t> reqPayload,
-                          std::span<uint8_t> response);
-    int handleGetEvByName(const ChifPktHeader& hdr,
-                          std::span<const uint8_t> reqPayload,
-                          std::span<uint8_t> response);
-    int handleEvStats(const ChifPktHeader& hdr, std::span<uint8_t> response);
-    static int handleEvState(const ChifPktHeader& hdr,
-                             std::span<uint8_t> response);
-    static int handleGetEvAuthStatus(const ChifPktHeader& hdr,
-                                     std::span<uint8_t> response);
+    using Writer = wire::ByteWriter;
 
-    // Security state handlers
-    static int handleSecurityStateGet(const ChifPktHeader& hdr,
-                                      std::span<uint8_t> response);
-    static int handleSecurityStateSet(const ChifPktHeader& hdr,
-                                      std::span<const uint8_t> reqPayload,
-                                      std::span<uint8_t> response);
+    // EV storage (smif_ev.cpp)
+    void getEvByIndex(const Request& req, Writer& writer);
+    void setDeleteEv(const Request& req, Writer& writer);
+    void getEvByName(const Request& req, Writer& writer);
+    void evStats(const Request& req, Writer& writer);
+    static void evState(const Request& req, Writer& writer);
+    static void evAuthStatus(const Request& req, Writer& writer);
 
-    // I2C proxy handler
-    int handleI2cProxy(const ChifPktHeader& hdr,
-                       std::span<const uint8_t> reqPayload,
-                       std::span<uint8_t> response);
-    int handlePlatDefDownload(const ChifPktHeader& hdr,
-                              std::span<const uint8_t> reqPayload,
-                              std::span<uint8_t> response);
-    int handleFieldAccess(const ChifPktHeader& hdr,
-                          std::span<const uint8_t> reqPayload,
-                          std::span<uint8_t> response);
+    // Security state, field access (smif_service.cpp)
+    static void securityStateGet(const Request& req, Writer& writer);
+    static void securityStateSet(const Request& req, Writer& writer);
+    void fieldAccess(const Request& req, Writer& writer);
 
-    // Network configuration handlers
-    int handleIPv4Config(const ChifPktHeader& hdr, std::span<uint8_t> response);
-    int handleNicConfig(const ChifPktHeader& hdr, std::span<uint8_t> response);
-    int handleIPv6Config(const ChifPktHeader& hdr, std::span<uint8_t> response);
+    // I2C proxy (smif_i2c.cpp)
+    void i2cTransaction(const Request& req, Writer& writer);
+
+    // PlatDef v1 download (smif_platdef.cpp)
+    void platDefDownload(const Request& req, Writer& writer);
+
+    // Network configuration (smif_network.cpp)
+    void ipv4Config(const Request& req, Writer& writer);
+    void nicConfig(const Request& req, Writer& writer);
+    void ipv6Config(const Request& req, Writer& writer);
 
     static std::string readDtString(const char* path);
     // Maps "HPE ProLiant DL365 Gen11" to "DL365G11".
     static std::string deriveShortProductId(const std::string& model);
 
-    // Response helpers
-    static int buildSimpleResponse(const ChifPktHeader& hdr,
-                                   std::span<uint8_t> response,
-                                   uint32_t errorCode);
-    static int buildEvDataResponse(const ChifPktHeader& hdr,
-                                   std::span<uint8_t> response,
-                                   const EvEntry& ev);
-
+    EvStorage& evStorage;
     sdbusplus::bus_t* bus;
-    EvStorage* evStorage;
     std::unordered_map<uint8_t, int> segmentToBus;
     std::vector<uint8_t> platDef;
     std::string netInterface;

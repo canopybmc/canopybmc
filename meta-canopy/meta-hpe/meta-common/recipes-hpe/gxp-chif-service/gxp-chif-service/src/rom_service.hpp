@@ -3,10 +3,12 @@
 #pragma once
 
 #include "mdr_bridge.hpp"
-#include "packet.hpp"
+#include "protocol.hpp"
 #include "smbios_writer.hpp"
 
-#include <memory>
+#include <cstdint>
+#include <span>
+#include <string_view>
 
 namespace chif
 {
@@ -22,50 +24,37 @@ inline constexpr uint16_t romCmdBlob = 0x000C;
 // ROM service handler: processes SMBIOS data from the BIOS.
 //
 // Protocol flow (matching HPE reference behavior):
-//   1. Host sends cmd 0x03 (begin). We respond with header-only (8B,
-//      no response bit), then clear accumulated records.
-//   2. Host sends cmd 0x04 (record) or 0x0C (blob). We append data and
-//      respond with header-only (8B, no response bit).
-//   3. Host sends cmd 0x05 (end). We respond with header-only (8B),
-//      then finalize and trigger smbios-mdr.
+//   1. Host sends cmd 0x03 (begin). We clear accumulated records.
+//   2. Host sends cmd 0x04 (record) or 0x0C (blob). Both carry the same
+//      blob format, see SmbiosWriter::addRecord(). We append the records.
+//   3. Host sends cmd 0x05 (end). We write the SMBIOS file and trigger
+//      smbios-mdr.
 //
-// Key differences from standard CHIF responses:
-//   - ROM responses do NOT set the response bit (0x8000) in the command field
-//   - ROM responses are header-only (8 bytes, no ErrorCode payload)
+// Every command gets a header-only reply whose command field is the
+// request's, without the response bit.
 class RomService : public ServiceHandler
 {
   public:
     // mdrBridge may be nullptr (for testing without D-Bus).
     RomService(SmbiosWriter& writer, MdrBridge* mdrBridge);
 
-    int handle(std::span<const uint8_t> request,
-               std::span<uint8_t> response) override;
+    HandlerResult handle(const Request& req, std::span<uint8_t> reply) override;
 
-    uint8_t serviceId() const override
+    uint8_t serviceId() const noexcept override
     {
         return romServiceId;
     }
 
+    std::string_view name() const noexcept override
+    {
+        return "ROM";
+    }
+
   private:
+    void handleEnd();
+
     SmbiosWriter& writer;
     MdrBridge* mdrBridge;
-
-    int handleBegin(const ChifPktHeader& reqHdr, std::span<uint8_t> response);
-
-    int handleRecord(const ChifPktHeader& reqHdr,
-                     std::span<const uint8_t> request,
-                     std::span<uint8_t> response);
-
-    int handleEnd(const ChifPktHeader& reqHdr, std::span<uint8_t> response);
-
-    int handleBlob(const ChifPktHeader& reqHdr,
-                   std::span<const uint8_t> request,
-                   std::span<uint8_t> response);
-
-    // Build a ROM-style response: 8-byte header only, no payload,
-    // no response bit. Matches HPE romchf_submit() default behavior.
-    static int buildHeaderOnlyResponse(const ChifPktHeader& reqHdr,
-                                       std::span<uint8_t> response);
 };
 
 } // namespace chif
