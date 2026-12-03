@@ -1,0 +1,119 @@
+From 7c056d34bcb39b6b681f2ae1436f2c49d67ab7b5 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Thu, 3 Dec 2026 23:45:00 +0100
+Subject: [PATCH] dt-bindings: soc: hpe: add GXP POST code capture
+
+A unit in the CSM block of the GXP latches each 16-bit value the host
+writes to I/O port 84h and raises an interrupt. It captures this one
+port only, and no register to select another port is known. Unlike
+with the ASPEED AST2600 Snooping driver, it is not a general I/O snoop,
+so the binding has no snoop-ports property.
+
+Describe the unit as a child of the CSM. A host reset can clear the
+capture enable bits, so take the host PCIe reset event as an optional
+second interrupt.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ .../bindings/soc/hpe/hpe,gxp-csm.yaml         | 24 ++++++++++
+ .../bindings/soc/hpe/hpe,gxp-post-code.yaml   | 44 +++++++++++++++++++
+ 2 files changed, 68 insertions(+)
+ create mode 100644 Documentation/devicetree/bindings/soc/hpe/hpe,gxp-post-code.yaml
+
+diff --git a/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-csm.yaml b/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-csm.yaml
+index 736a920fcdc8..d3e96bfeac47 100644
+--- a/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-csm.yaml
++++ b/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-csm.yaml
+@@ -25,6 +25,18 @@ properties:
+   reg:
+     maxItems: 1
+ 
++  "#address-cells":
++    const: 1
++
++  "#size-cells":
++    const: 1
++
++  ranges: true
++
++patternProperties:
++  "^post-code@[0-9a-f]+$":
++    $ref: /schemas/soc/hpe/hpe,gxp-post-code.yaml#
++
+ required:
+   - compatible
+   - reg
+@@ -33,7 +45,19 @@ additionalProperties: false
+ 
+ examples:
+   - |
++    #include <dt-bindings/interrupt-controller/irq.h>
++
+     csm: csm@80000000 {
+         compatible = "hpe,gxp-csm", "simple-mfd", "syscon";
+         reg = <0x80000000 0x400>;
++        #address-cells = <1>;
++        #size-cells = <1>;
++        ranges = <0x0 0x80000000 0x400>;
++
++        post-code@a0 {
++            compatible = "hpe,gxp-post-code";
++            reg = <0xa0 0x20>;
++            interrupts-extended = <&vic1 10>, <&fn2 2 IRQ_TYPE_EDGE_BOTH>;
++            interrupt-names = "post-code", "host-reset";
++        };
+     };
+diff --git a/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-post-code.yaml b/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-post-code.yaml
+new file mode 100644
+index 000000000000..5a7da34153a8
+--- /dev/null
++++ b/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-post-code.yaml
+@@ -0,0 +1,44 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/soc/hpe/hpe,gxp-post-code.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: HPE GXP POST code capture
++
++maintainers:
++  - Tan Siewert <tan.siewert@9elements.com>
++
++description:
++  A unit in the CSM block of the HPE GXP latches each 16-bit value the
++  host writes to I/O port 84h and raises an interrupt. It captures this
++  one port only.
++
++properties:
++  compatible:
++    const: hpe,gxp-post-code
++
++  reg:
++    maxItems: 1
++
++  interrupts:
++    minItems: 1
++    items:
++      - description: POST code latched
++      - description:
++          Host PCIe reset (PERST#) event. A host reset can clear the
++          capture enable bits.
++
++  interrupt-names:
++    minItems: 1
++    items:
++      - const: post-code
++      - const: host-reset
++
++required:
++  - compatible
++  - reg
++  - interrupts
++  - interrupt-names
++
++additionalProperties: false
+-- 
+2.56.0
+

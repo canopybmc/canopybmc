@@ -100,4 +100,7 @@ SRC_URI:append = " \
     file://0086-misc-ubm-add-minimal-UBM-backplane-init-driver.patch \
     file://0089-ARM-dts-hpe-gxp-add-nvram-partitions.patch \
     file://0090-i2c-gxp-support-SMBus-block-read-I2C_M_RECV_LEN.patch \
+    file://0092-dt-bindings-soc-hpe-add-GXP-POST-code-capture.patch \
+    file://0093-soc-hpe-add-GXP-POST-code-capture-driver.patch \
+    file://0094-ARM-dts-hpe-gxp-add-POST-code-capture-node.patch \
     "

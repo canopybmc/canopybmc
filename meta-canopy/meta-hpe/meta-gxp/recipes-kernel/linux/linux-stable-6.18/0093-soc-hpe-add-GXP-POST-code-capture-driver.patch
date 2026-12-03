@@ -1,0 +1,350 @@
+From ade36bce6de0348dd7b3d8313123bf5d940f7753 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Thu, 3 Dec 2026 23:45:00 +0100
+Subject: [PATCH] soc: hpe: add GXP POST code capture driver
+
+The GXP latches each 16-bit value the host writes to I/O port 84h and
+raises an interrupt. No driver reads it, so the BMC cannot tell where
+the host stopped in POST.
+
+Add a driver that queues the codes and returns them from
+/dev/postcode, two bytes per code with the most significant byte
+first.
+
+Setting bits 1:0 of the control and status register enables the
+capture. Bits 5:4 hold the status and are write-1-to-clear.
+
+A host reset can clear the enable bits, and it is not known at which
+point of the reset this happens. After each edge of the optional
+host-reset interrupt, check the enable bits for two seconds and set
+them again if they are clear.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+Co-developed-by: Jean-Marie Verdun <verdun@hpe.com>
+Signed-off-by: Jean-Marie Verdun <verdun@hpe.com>
+---
+ drivers/soc/hpe/Kconfig         |   7 +
+ drivers/soc/hpe/Makefile        |   1 +
+ drivers/soc/hpe/gxp-post-code.c | 284 ++++++++++++++++++++++++++++++++
+ 3 files changed, 292 insertions(+)
+ create mode 100644 drivers/soc/hpe/gxp-post-code.c
+
+diff --git a/drivers/soc/hpe/Kconfig b/drivers/soc/hpe/Kconfig
+index 168b5569462b..50451a5c47a2 100644
+--- a/drivers/soc/hpe/Kconfig
++++ b/drivers/soc/hpe/Kconfig
+@@ -99,4 +99,11 @@ config SOC_HPE_GXP_I2C_PASSTHROUGH
+ 	  for downstream I2C client drivers (sbtsi, sbrmi, spd5118) to
+ 	  defer probe until the buses are available. If unsure, say N.
+ 
++config SOC_HPE_GXP_POST_CODE
++	tristate "HPE GXP POST code capture"
++	depends on ARCH_HPE_GXP || COMPILE_TEST
++	help
++	  Say Y here to read the POST codes the host writes to I/O port
++	  84h from /dev/postcode.
++
+ endif # SOC_HPE
+diff --git a/drivers/soc/hpe/Makefile b/drivers/soc/hpe/Makefile
+index 794a0ae91e75..f28f2b596d8a 100644
+--- a/drivers/soc/hpe/Makefile
++++ b/drivers/soc/hpe/Makefile
+@@ -10,3 +10,4 @@ obj-$(CONFIG_SOC_HPE_GXP_FN2)		+= gxp-fn2.o
+ obj-$(CONFIG_SOC_HPE_GXP_POWER_CTRL)	+= gxp-power-ctrl.o
+ obj-$(CONFIG_SOC_HPE_GXP_CHIF)		+= gxp-chif.o
+ obj-$(CONFIG_SOC_HPE_GXP_I2C_PASSTHROUGH)	+= gxp-i2c-passthrough.o
++obj-$(CONFIG_SOC_HPE_GXP_POST_CODE)	+= gxp-post-code.o
+diff --git a/drivers/soc/hpe/gxp-post-code.c b/drivers/soc/hpe/gxp-post-code.c
+new file mode 100644
+index 000000000000..dac6cd925a4c
+--- /dev/null
++++ b/drivers/soc/hpe/gxp-post-code.c
+@@ -0,0 +1,284 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * HPE GXP POST code capture
++ *
++ * The GXP latches each 16-bit value the host writes to I/O port 84h and
++ * raises an interrupt. /dev/postcode returns the codes in order, two
++ * bytes per code with the most significant byte first.
++ *
++ * Copyright (C) 2021 Hewlett-Packard Development Company, L.P.
++ * Copyright (C) 2026 9elements GmbH
++ */
++
++#include <linux/atomic.h>
++#include <linux/bits.h>
++#include <linux/devm-helpers.h>
++#include <linux/fs.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/kfifo.h>
++#include <linux/miscdevice.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/platform_device.h>
++#include <linux/poll.h>
++#include <linux/spinlock.h>
++#include <linux/wait.h>
++#include <linux/workqueue.h>
++
++#define GXP_POST_CODE		0x04	/* port 84h data, 16 bit */
++#define GXP_POST_CSR		0x1e	/* control and status, 16 bit */
++#define GXP_POST_CSR_EN		GENMASK(1, 0)
++#define GXP_POST_CSR_STS	GENMASK(5, 4)	/* write 1 to clear */
++
++#define GXP_POST_FIFO_SIZE	2048	/* codes */
++
++#define GXP_POST_REARM_MS	100
++#define GXP_POST_REARM_CHECKS	20
++
++struct gxp_post_code {
++	struct device *dev;
++	void __iomem *base;
++	/* serializes CSR read-modify-write and the FIFO producer */
++	spinlock_t lock;
++	/* serializes FIFO consumers */
++	struct mutex read_lock;
++	DECLARE_KFIFO(fifo, __be16, GXP_POST_FIFO_SIZE);
++	wait_queue_head_t wq;
++	struct miscdevice miscdev;
++	struct delayed_work rearm;
++	atomic_t rearm_checks;
++};
++
++static struct gxp_post_code *file_to_post_code(struct file *file)
++{
++	return container_of(file->private_data, struct gxp_post_code, miscdev);
++}
++
++static ssize_t gxp_post_code_read(struct file *file, char __user *buf,
++				  size_t count, loff_t *ppos)
++{
++	struct gxp_post_code *pc = file_to_post_code(file);
++	unsigned int copied;
++	int ret;
++
++	if (count < sizeof(__be16))
++		return -EINVAL;
++
++	for (;;) {
++		scoped_guard(mutex, &pc->read_lock)
++			ret = kfifo_to_user(&pc->fifo, buf, count, &copied);
++		if (ret)
++			return ret;
++		if (copied)
++			return copied;
++
++		if (file->f_flags & O_NONBLOCK)
++			return -EAGAIN;
++
++		ret = wait_event_interruptible(pc->wq,
++					       !kfifo_is_empty(&pc->fifo));
++		if (ret)
++			return ret;
++	}
++}
++
++static __poll_t gxp_post_code_poll(struct file *file,
++				   struct poll_table_struct *pt)
++{
++	struct gxp_post_code *pc = file_to_post_code(file);
++
++	poll_wait(file, &pc->wq, pt);
++
++	return kfifo_is_empty(&pc->fifo) ? 0 : EPOLLIN | EPOLLRDNORM;
++}
++
++static const struct file_operations gxp_post_code_fops = {
++	.owner	= THIS_MODULE,
++	.read	= gxp_post_code_read,
++	.poll	= gxp_post_code_poll,
++	.llseek	= noop_llseek,
++};
++
++static irqreturn_t gxp_post_code_irq(int irq, void *arg)
++{
++	struct gxp_post_code *pc = arg;
++	u16 code, csr;
++
++	scoped_guard(spinlock, &pc->lock) {
++		code = readw(pc->base + GXP_POST_CODE);
++		csr = readw(pc->base + GXP_POST_CSR);
++		writew(csr | GXP_POST_CSR_STS, pc->base + GXP_POST_CSR);
++
++		if (!kfifo_put(&pc->fifo, cpu_to_be16(code)))
++			dev_warn_ratelimited(pc->dev,
++					     "FIFO full, dropped code 0x%04x\n",
++					     code);
++	}
++
++	wake_up_interruptible(&pc->wq);
++
++	return IRQ_HANDLED;
++}
++
++/*
++ * A host reset can clear the capture enable. It is not known at which
++ * point of the reset this happens, so check the enable bits for two
++ * seconds after each reset edge. Don't write the status bits, so a
++ * pending code stays pending.
++ */
++static void gxp_post_code_rearm_work(struct work_struct *work)
++{
++	struct gxp_post_code *pc = container_of(to_delayed_work(work),
++						struct gxp_post_code, rearm);
++	u16 csr;
++
++	scoped_guard(spinlock_irq, &pc->lock) {
++		csr = readw(pc->base + GXP_POST_CSR);
++		if ((csr & GXP_POST_CSR_EN) != GXP_POST_CSR_EN) {
++			writew((csr & ~GXP_POST_CSR_STS) | GXP_POST_CSR_EN,
++			       pc->base + GXP_POST_CSR);
++			dev_dbg(pc->dev, "rearmed after host reset\n");
++		}
++	}
++
++	if (atomic_dec_if_positive(&pc->rearm_checks) >= 0)
++		schedule_delayed_work(&pc->rearm,
++				      msecs_to_jiffies(GXP_POST_REARM_MS));
++}
++
++static irqreturn_t gxp_post_code_host_reset_irq(int irq, void *arg)
++{
++	struct gxp_post_code *pc = arg;
++
++	atomic_set(&pc->rearm_checks, GXP_POST_REARM_CHECKS);
++	mod_delayed_work(system_wq, &pc->rearm, 0);
++
++	return IRQ_HANDLED;
++}
++
++static int gxp_post_code_config_host_reset(struct gxp_post_code *pc,
++					   struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	int irq, ret;
++
++	irq = platform_get_irq_byname_optional(pdev, "host-reset");
++	if (irq == -ENXIO)
++		return 0;
++	if (irq < 0)
++		return irq;
++
++	ret = devm_delayed_work_autocancel(dev, &pc->rearm,
++					   gxp_post_code_rearm_work);
++	if (ret)
++		return ret;
++
++	/* Other drivers can act on the same host reset */
++	return devm_request_irq(dev, irq, gxp_post_code_host_reset_irq,
++				IRQF_SHARED, "gxp-post-code-host-reset", pc);
++}
++
++static void gxp_post_code_disable(void *data)
++{
++	struct gxp_post_code *pc = data;
++	u16 csr;
++
++	guard(spinlock_irq)(&pc->lock);
++	csr = readw(pc->base + GXP_POST_CSR);
++	writew(csr & ~(GXP_POST_CSR_EN | GXP_POST_CSR_STS),
++	       pc->base + GXP_POST_CSR);
++}
++
++static int gxp_post_code_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct gxp_post_code *pc;
++	struct resource *res;
++	int irq, ret;
++	u16 csr;
++
++	pc = devm_kzalloc(dev, sizeof(*pc), GFP_KERNEL);
++	if (!pc)
++		return -ENOMEM;
++
++	pc->dev = dev;
++	spin_lock_init(&pc->lock);
++	mutex_init(&pc->read_lock);
++	INIT_KFIFO(pc->fifo);
++	init_waitqueue_head(&pc->wq);
++
++	/* The parent CSM has already requested the region */
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!res)
++		return -EINVAL;
++	pc->base = devm_ioremap(dev, res->start, resource_size(res));
++	if (!pc->base)
++		return -ENOMEM;
++
++	irq = platform_get_irq_byname(pdev, "post-code");
++	if (irq < 0)
++		return irq;
++
++	/* Enable capture and clear any stale status */
++	scoped_guard(spinlock_irq, &pc->lock) {
++		csr = readw(pc->base + GXP_POST_CSR);
++		writew(csr | GXP_POST_CSR_EN | GXP_POST_CSR_STS,
++		       pc->base + GXP_POST_CSR);
++	}
++
++	/* Registered first, so it runs after both interrupts are freed */
++	ret = devm_add_action_or_reset(dev, gxp_post_code_disable, pc);
++	if (ret)
++		return ret;
++
++	ret = devm_request_irq(dev, irq, gxp_post_code_irq, 0,
++			       "gxp-post-code", pc);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to request irq\n");
++
++	ret = gxp_post_code_config_host_reset(pc, pdev);
++	if (ret)
++		return dev_err_probe(dev, ret,
++				     "failed to set up host reset irq\n");
++
++	pc->miscdev.minor = MISC_DYNAMIC_MINOR;
++	pc->miscdev.name = "postcode";
++	pc->miscdev.fops = &gxp_post_code_fops;
++	pc->miscdev.parent = dev;
++	ret = misc_register(&pc->miscdev);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to register misc device\n");
++
++	platform_set_drvdata(pdev, pc);
++
++	return 0;
++}
++
++static void gxp_post_code_remove(struct platform_device *pdev)
++{
++	struct gxp_post_code *pc = platform_get_drvdata(pdev);
++
++	misc_deregister(&pc->miscdev);
++}
++
++static const struct of_device_id gxp_post_code_of_match[] = {
++	{ .compatible = "hpe,gxp-post-code" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, gxp_post_code_of_match);
++
++static struct platform_driver gxp_post_code_driver = {
++	.probe	= gxp_post_code_probe,
++	.remove	= gxp_post_code_remove,
++	.driver	= {
++		.name		= "gxp-post-code",
++		.of_match_table	= gxp_post_code_of_match,
++	},
++};
++module_platform_driver(gxp_post_code_driver);
++
++MODULE_AUTHOR("Tan Siewert <tan.siewert@9elements.com>");
++MODULE_DESCRIPTION("HPE GXP POST code capture driver");
++MODULE_LICENSE("GPL");
+-- 
+2.56.0
+

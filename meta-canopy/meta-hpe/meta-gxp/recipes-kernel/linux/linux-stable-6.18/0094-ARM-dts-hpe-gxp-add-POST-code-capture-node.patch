@@ -1,0 +1,38 @@
+From 06d7905770601e0c6e5386f6d7830e4e0f23cc3d Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Thu, 3 Dec 2026 23:45:00 +0100
+Subject: [PATCH] ARM: dts: hpe-gxp: add POST code capture node
+
+Add the POST code capture unit as a child of the CSM, with VIC1
+interrupt 10 and the FN2 PCIe reset event as the host reset interrupt.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ arch/arm/boot/dts/hpe/hpe-gxp.dts | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/arch/arm/boot/dts/hpe/hpe-gxp.dts b/arch/arm/boot/dts/hpe/hpe-gxp.dts
+index 501cecfc1859..b09dde4ed855 100644
+--- a/arch/arm/boot/dts/hpe/hpe-gxp.dts
++++ b/arch/arm/boot/dts/hpe/hpe-gxp.dts
+@@ -106,6 +106,16 @@ vic1: interrupt-controller@80f00000 {
+ 		csm: csm@80000000 {
+ 			compatible = "hpe,gxp-csm", "simple-mfd", "syscon";
+ 			reg = <0x80000000 0x400>;
++			#address-cells = <1>;
++			#size-cells = <1>;
++			ranges = <0x0 0x80000000 0x400>;
++
++			post-code@a0 {
++				compatible = "hpe,gxp-post-code";
++				reg = <0xa0 0x20>;
++				interrupts-extended = <&vic1 10>, <&fn2 2 IRQ_TYPE_EDGE_BOTH>;
++				interrupt-names = "post-code", "host-reset";
++			};
+ 		};
+ 
+ 		vuhc0: vuhc@80400000 {
+-- 
+2.56.0
+
