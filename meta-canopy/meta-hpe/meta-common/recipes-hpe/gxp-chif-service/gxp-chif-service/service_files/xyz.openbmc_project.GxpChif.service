@@ -1,12 +1,12 @@
 [Unit]
-Description=GXP CHIF Service
+Description=CHIF Service
 After=dbus.service dev-chif24.device
 Requires=dbus.service
 BindsTo=dev-chif24.device
 StartLimitBurst=5
 
 [Service]
-ExecStart=/usr/bin/chif
+ExecStart=/usr/libexec/chif
 Restart=on-failure
 RestartSec=5
 Type=dbus
