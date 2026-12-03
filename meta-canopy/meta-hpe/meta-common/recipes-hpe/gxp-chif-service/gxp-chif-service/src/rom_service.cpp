@@ -15,7 +15,7 @@ namespace chif
 {
 
 RomService::RomService(SmbiosWriter& writer, MdrBridge* mdrBridge) :
-    writer_(writer), mdrBridge_(mdrBridge)
+    writer(writer), mdrBridge(mdrBridge)
 {}
 
 int RomService::handle(std::span<const uint8_t> request,
@@ -59,7 +59,7 @@ int RomService::handleBegin(const ChifPktHeader& reqHdr,
                             std::span<uint8_t> response)
 {
     lg2::info("ROM: begin SMBIOS reception");
-    writer_.begin();
+    writer.begin();
     // HPE reference: header-only response (8 bytes), no payload, no response
     // bit
     return buildHeaderOnlyResponse(reqHdr, response);
@@ -76,7 +76,7 @@ int RomService::handleRecord(const ChifPktHeader& reqHdr,
         return buildHeaderOnlyResponse(reqHdr, response);
     }
 
-    writer_.addRecord(data);
+    writer.addRecord(data);
     // HPE framework: default 8-byte header response for all ROM commands
     return buildHeaderOnlyResponse(reqHdr, response);
 }
@@ -85,9 +85,9 @@ int RomService::handleEnd(const ChifPktHeader& reqHdr,
                           std::span<uint8_t> response)
 {
     lg2::info("ROM: end SMBIOS reception, {SIZE} bytes accumulated", "SIZE",
-              writer_.dataSize());
+              writer.dataSize());
 
-    bool ok = writer_.finalize();
+    bool ok = writer.finalize();
     if (!ok)
     {
         lg2::error("ROM: SMBIOS finalization failed");
@@ -97,9 +97,9 @@ int RomService::handleEnd(const ChifPktHeader& reqHdr,
     int respSize = buildHeaderOnlyResponse(reqHdr, response);
 
     // Trigger smbios-mdr to parse the new data
-    if (ok && mdrBridge_ != nullptr)
+    if (ok && mdrBridge != nullptr)
     {
-        mdrBridge_->synchronize();
+        mdrBridge->synchronize();
     }
 
     return respSize;
@@ -118,7 +118,7 @@ int RomService::handleBlob(const ChifPktHeader& reqHdr,
     }
 
     lg2::info("ROM: blob received, {SIZE} bytes", "SIZE", data.size());
-    writer_.addRecord(data);
+    writer.addRecord(data);
     // HPE framework: default 8-byte header response for all ROM commands
     return buildHeaderOnlyResponse(reqHdr, response);
 }

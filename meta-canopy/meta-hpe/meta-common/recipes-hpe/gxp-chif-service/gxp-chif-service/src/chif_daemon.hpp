@@ -23,7 +23,7 @@ class ChifDaemon
     void registerHandler(std::unique_ptr<ServiceHandler> handler);
 
     // Run the main packet loop, using a given sd_event.
-    void run(sd_event* event);
+    void run(sd_event* loop);
 
     // Exit the event loop.
     void stop();
@@ -33,14 +33,14 @@ class ChifDaemon
                            void* userdata);
     void processOnce();
 
-    std::unique_ptr<Channel> channel_;
-    std::unordered_map<uint8_t, std::unique_ptr<ServiceHandler>> handlers_;
+    std::unique_ptr<Channel> channel;
+    std::unordered_map<uint8_t, std::unique_ptr<ServiceHandler>> handlers;
 
-    sd_event* event_{nullptr};
-    sd_event_source* ioSource_{nullptr};
+    sd_event* event{nullptr};
+    sd_event_source* ioSource{nullptr};
 
-    std::array<uint8_t, maxPacketSize> recvBuf_{};
-    std::array<uint8_t, maxPacketSize> respBuf_{};
+    std::array<uint8_t, maxPacketSize> recvBuf{};
+    std::array<uint8_t, maxPacketSize> respBuf{};
 };
 
 } // namespace chif

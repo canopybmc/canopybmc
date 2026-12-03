@@ -18,27 +18,27 @@
 namespace chif
 {
 ChifDaemon::ChifDaemon(std::unique_ptr<Channel> channel) :
-    channel_(std::move(channel))
+    channel(std::move(channel))
 {}
 
 void ChifDaemon::registerHandler(std::unique_ptr<ServiceHandler> handler)
 {
     uint8_t id = handler->serviceId();
-    handlers_[id] = std::move(handler);
+    handlers[id] = std::move(handler);
 }
 
-void ChifDaemon::run(sd_event* event)
+void ChifDaemon::run(sd_event* loop)
 {
-    event_ = event;
+    event = loop;
 
-    int fd = channel_->pollFd();
+    int fd = channel->pollFd();
     if (fd < 0)
     {
         lg2::error("CHIF channel is not pollable; cannot run event loop");
         return;
     }
 
-    int r = sd_event_add_io(event, &ioSource_, fd, EPOLLIN,
+    int r = sd_event_add_io(event, &ioSource, fd, EPOLLIN,
                             &ChifDaemon::onChannelIo, this);
     if (r < 0)
     {
@@ -51,15 +51,15 @@ void ChifDaemon::run(sd_event* event)
     sd_event_loop(event);
     lg2::info("CHIF daemon stopped");
 
-    sd_event_source_unref(ioSource_);
-    ioSource_ = nullptr;
+    sd_event_source_unref(ioSource);
+    ioSource = nullptr;
 }
 
 void ChifDaemon::stop()
 {
-    if (event_ != nullptr)
+    if (event != nullptr)
     {
-        sd_event_exit(event_, 0);
+        sd_event_exit(event, 0);
     }
 }
 
@@ -72,7 +72,7 @@ int ChifDaemon::onChannelIo(sd_event_source* /*source*/, int /*fd*/,
 
 void ChifDaemon::processOnce()
 {
-    auto n = channel_->read(recvBuf_);
+    auto n = channel->read(recvBuf);
     if (n <= 0)
     {
         int savedErrno = errno;
@@ -92,7 +92,7 @@ void ChifDaemon::processOnce()
     }
 
     auto hdr = parseHeader(
-        std::span<const uint8_t>(recvBuf_.data(), static_cast<size_t>(n)));
+        std::span<const uint8_t>(recvBuf.data(), static_cast<size_t>(n)));
 
     uint8_t svcId = hdr.serviceId;
     uint16_t cmd = hdr.command;
@@ -101,8 +101,8 @@ void ChifDaemon::processOnce()
     lg2::debug("CHIF RX: svc={SVC} cmd={CMD} seq={SEQ} size={SZ}", "SVC",
                lg2::hex, svcId, "CMD", lg2::hex, cmd, "SEQ", seq, "SZ", n);
 
-    auto it = handlers_.find(hdr.serviceId);
-    if (it == handlers_.end())
+    auto it = handlers.find(hdr.serviceId);
+    if (it == handlers.end())
     {
         lg2::warning("CHIF DROP: no handler for svc={SVC} cmd={CMD}", "SVC",
                      lg2::hex, svcId, "CMD", lg2::hex, cmd);
@@ -110,8 +110,8 @@ void ChifDaemon::processOnce()
     }
 
     auto reqSpan =
-        std::span<const uint8_t>(recvBuf_.data(), static_cast<size_t>(n));
-    auto respSpan = std::span<uint8_t>(respBuf_);
+        std::span<const uint8_t>(recvBuf.data(), static_cast<size_t>(n));
+    auto respSpan = std::span<uint8_t>(respBuf);
 
     int respSize = it->second->handle(reqSpan, respSpan);
     if (respSize > 0)
@@ -124,7 +124,7 @@ void ChifDaemon::processOnce()
         }
 
         auto rspHdr = parseHeader(std::span<const uint8_t>(
-            respBuf_.data(), static_cast<size_t>(respSize)));
+            respBuf.data(), static_cast<size_t>(respSize)));
         uint8_t rspSvc = rspHdr.serviceId;
         uint16_t rspCmd = rspHdr.command;
         uint16_t rspSeq = rspHdr.sequence;
@@ -133,8 +133,8 @@ void ChifDaemon::processOnce()
                    lg2::hex, rspSvc, "CMD", lg2::hex, rspCmd, "SEQ", rspSeq,
                    "SZ", respSize);
 
-        auto written = channel_->write(std::span<const uint8_t>(
-            respBuf_.data(), static_cast<size_t>(respSize)));
+        auto written = channel->write(std::span<const uint8_t>(
+            respBuf.data(), static_cast<size_t>(respSize)));
         if (written < 0)
         {
             int savedErrno = errno;

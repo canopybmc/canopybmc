@@ -76,11 +76,11 @@ std::optional<Record> findRecord(std::span<const uint8_t> platDef, uint16_t id)
 class ReplyWriter
 {
   public:
-    explicit ReplyWriter(PlatDefPacket& rsp) : rsp_(rsp) {}
+    explicit ReplyWriter(PlatDefPacket& rsp) : rsp(rsp) {}
 
     bool fits(size_t len) const
     {
-        return pos_ + len <= platDefDataSize;
+        return pos + len <= platDefDataSize;
     }
 
     // Append {recordId, offset} and length bytes of the record at offset.
@@ -92,28 +92,28 @@ class ReplyWriter
         if (offset < rec.bytes.size())
         {
             size_t n = std::min<size_t>(length, rec.bytes.size() - offset);
-            std::memcpy(rsp_.data.data() + pos_, rec.bytes.data() + offset, n);
+            std::memcpy(rsp.data.data() + pos, rec.bytes.data() + offset, n);
         }
-        pos_ += length;
-        count_++;
+        pos += length;
+        count++;
     }
 
     void finish()
     {
-        rsp_.dataSize = static_cast<uint32_t>(pos_);
-        rsp_.count = count_;
+        rsp.dataSize = static_cast<uint32_t>(pos);
+        rsp.count = count;
     }
 
   private:
     void put16(uint16_t v)
     {
-        std::memcpy(rsp_.data.data() + pos_, &v, sizeof(v));
-        pos_ += sizeof(v);
+        std::memcpy(rsp.data.data() + pos, &v, sizeof(v));
+        pos += sizeof(v);
     }
 
-    PlatDefPacket& rsp_;
-    size_t pos_ = 0;
-    uint16_t count_ = 0;
+    PlatDefPacket& rsp;
+    size_t pos = 0;
+    uint16_t count = 0;
 };
 
 constexpr size_t entryHeaderSize = 4;
