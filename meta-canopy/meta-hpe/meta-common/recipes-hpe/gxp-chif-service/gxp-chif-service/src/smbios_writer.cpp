@@ -21,11 +21,11 @@
 namespace chif
 {
 
-SmbiosWriter::SmbiosWriter(std::filesystem::path dir) : dir_(std::move(dir)) {}
+SmbiosWriter::SmbiosWriter(std::filesystem::path dir) : dir(std::move(dir)) {}
 
 void SmbiosWriter::begin()
 {
-    records_.clear();
+    records.clear();
     lg2::info("SMBIOS reception started");
 }
 
@@ -61,7 +61,7 @@ void SmbiosWriter::addRecord(std::span<const uint8_t> record)
             break;
         }
 
-        if (records_.size() + recSize > maxSmbiosDataSize)
+        if (records.size() + recSize > maxSmbiosDataSize)
         {
             lg2::warning("SMBIOS data limit reached ({MAX} bytes), "
                          "discarding further records",
@@ -69,20 +69,20 @@ void SmbiosWriter::addRecord(std::span<const uint8_t> record)
             break;
         }
 
-        records_.insert(records_.end(), record.data() + offset,
-                        record.data() + offset + recSize);
+        records.insert(records.end(), record.data() + offset,
+                       record.data() + offset + recSize);
         offset += recSize;
     }
 }
 
 size_t SmbiosWriter::dataSize() const
 {
-    return records_.size();
+    return records.size();
 }
 
 std::filesystem::path SmbiosWriter::outputPath() const
 {
-    return dir_ / "smbios2";
+    return dir / "smbios2";
 }
 
 static void writeBytes(std::ostream& out, const void* data, size_t size)
@@ -110,7 +110,7 @@ uint8_t SmbiosWriter::computeChecksum(const Smbios3EntryPoint& ep)
 
 bool SmbiosWriter::finalize()
 {
-    if (records_.empty())
+    if (records.empty())
     {
         lg2::warning("SMBIOS finalize called with no records");
         return false;
@@ -118,11 +118,11 @@ bool SmbiosWriter::finalize()
 
     // Ensure the output directory exists
     std::error_code ec;
-    std::filesystem::create_directories(dir_, ec);
+    std::filesystem::create_directories(dir, ec);
     if (ec)
     {
         lg2::error("Failed to create SMBIOS directory {DIR}: {ERR}", "DIR",
-                   dir_.string(), "ERR", ec.message());
+                   dir.string(), "ERR", ec.message());
         return false;
     }
 
@@ -139,26 +139,26 @@ bool SmbiosWriter::finalize()
     ep.smbiosDocrev = 0;
     ep.entryPointRevision = 0x01;
     ep.reserved = 0;
-    ep.structureTableMaxSize = static_cast<uint32_t>(records_.size());
+    ep.structureTableMaxSize = static_cast<uint32_t>(records.size());
     ep.structureTableAddress = 0; // not used by smbios-mdr (file-based)
     ep.checksum = computeChecksum(ep);
 
     // Build MDR header
-    directoryVersion_++;
+    directoryVersion++;
     auto now = std::chrono::system_clock::now();
     auto epoch =
         std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch())
             .count();
 
     MdrHeader mdr{};
-    mdr.dirVer = directoryVersion_;
+    mdr.dirVer = directoryVersion;
     mdr.mdrType = 2;
     mdr.timestamp = static_cast<uint32_t>(epoch);
     mdr.dataSize =
-        static_cast<uint32_t>(sizeof(Smbios3EntryPoint) + records_.size());
+        static_cast<uint32_t>(sizeof(Smbios3EntryPoint) + records.size());
 
     // Write to temp file, then atomic rename
-    auto tempPath = dir_ / "smbios_temp";
+    auto tempPath = dir / "smbios_temp";
     auto finalPath = outputPath();
 
     {
@@ -172,7 +172,7 @@ bool SmbiosWriter::finalize()
 
         writeBytes(out, &mdr, sizeof(mdr));
         writeBytes(out, &ep, sizeof(ep));
-        writeBytes(out, records_.data(), records_.size());
+        writeBytes(out, records.data(), records.size());
 
         if (!out)
         {
@@ -193,8 +193,8 @@ bool SmbiosWriter::finalize()
     }
 
     lg2::info("SMBIOS data written: {SIZE} bytes, dir_version={VER}", "SIZE",
-              sizeof(mdr) + sizeof(ep) + records_.size(), "VER",
-              directoryVersion_);
+              sizeof(mdr) + sizeof(ep) + records.size(), "VER",
+              directoryVersion);
 
     return true;
 }

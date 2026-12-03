@@ -339,6 +339,8 @@ CheckOptions:
     value: camelBack
 -   key: readability-identifier-naming.FunctionCase
     value: camelBack
+-   key: readability-identifier-naming.MemberCase
+    value: camelBack
 -   key: readability-identifier-naming.NamespaceCase
     value: lower_case
 -   key: readability-identifier-naming.ParameterCase

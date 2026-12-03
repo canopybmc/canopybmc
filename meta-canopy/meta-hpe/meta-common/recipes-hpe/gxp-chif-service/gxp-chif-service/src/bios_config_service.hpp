@@ -49,11 +49,11 @@ class BiosConfigService
     BaseBiosTable getBaseTable();
     bool setBaseTable(const BaseBiosTable& table);
 
-    sdbusplus::bus_t& bus_;
-    EvStorage& evStorage_;
+    sdbusplus::bus_t& bus;
+    EvStorage& evStorage;
     // Attribute keys we published last time, so we can refresh only our own
     // entries without disturbing attributes owned by other providers.
-    std::set<std::string> managedKeys_;
+    std::set<std::string> managedKeys;
 };
 
 } // namespace chif

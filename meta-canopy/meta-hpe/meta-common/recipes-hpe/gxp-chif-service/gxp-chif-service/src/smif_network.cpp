@@ -62,7 +62,7 @@ uint8_t postDisplayConfig(const NetworkConfig& net)
 int SmifService::handleIPv4Config(const ChifPktHeader& hdr,
                                   std::span<uint8_t> response)
 {
-    const NetworkConfig net = query(bus_, netInterface_);
+    const NetworkConfig net = query(bus, netInterface);
 
     Pkt8006 msg{};
     IodCfg& cfg = msg.cfg;
@@ -79,13 +79,13 @@ int SmifService::handleIPv4Config(const ChifPktHeader& hdr,
     if (net.haveV4)
     {
         intf.ipaddr = std::byteswap(net.v4addr);
-        intf.ip_mask = std::byteswap(net.v4mask);
-        intf.gateway_ip = std::byteswap(net.v4gateway);
+        intf.ipMask = std::byteswap(net.v4mask);
+        intf.gatewayIp = std::byteswap(net.v4gateway);
         intf.status = netStatIpAddr | netStatGateway;
 
-        for (size_t i = 0; i < net.v4dns.size() && i < intf.dns_ip.size(); ++i)
+        for (size_t i = 0; i < net.v4dns.size() && i < intf.dnsIp.size(); ++i)
         {
-            intf.dns_ip[i] = std::byteswap(net.v4dns[i]);
+            intf.dnsIp[i] = std::byteswap(net.v4dns[i]);
         }
         if (!net.v4dns.empty())
         {
@@ -94,14 +94,14 @@ int SmifService::handleIPv4Config(const ChifPktHeader& hdr,
 
         if (net.v4Dhcp)
         {
-            intf.dhcp_options = netDhcpEnabled;
-            intf.dhcp_status = netDhcpStatIpAddr;
+            intf.dhcpOptions = netDhcpEnabled;
+            intf.dhcpStatus = netDhcpStatIpAddr;
         }
     }
 
     // std::string::copy truncates to the field size.
-    net.hostName.copy(intf.host_name.data(), intf.host_name.size() - 1);
-    net.domainName.copy(intf.domain_name.data(), intf.domain_name.size() - 1);
+    net.hostName.copy(intf.hostName.data(), intf.hostName.size() - 1);
+    net.domainName.copy(intf.domainName.data(), intf.domainName.size() - 1);
 
     return emitResponse(hdr, response, msg);
 }
@@ -109,36 +109,35 @@ int SmifService::handleIPv4Config(const ChifPktHeader& hdr,
 int SmifService::handleNicConfig(const ChifPktHeader& hdr,
                                  std::span<uint8_t> response)
 {
-    const NetworkConfig net = query(bus_, netInterface_);
+    const NetworkConfig net = query(bus, netInterface);
 
     Pkt8063 msg{};
-    msg.nic_settings = nicSettingsDefault;
+    msg.nicSettings = nicSettingsDefault;
 
-    std::ranges::copy(net.mac, msg.nic_mac_addr.begin());
+    std::ranges::copy(net.mac, msg.nicMacAddr.begin());
 
     if (net.haveV4)
     {
-        msg.nic_ipaddr = std::byteswap(net.v4addr);
-        msg.nic_ip_mask = std::byteswap(net.v4mask);
-        msg.nic_gateway_ip = std::byteswap(net.v4gateway);
-        msg.nic_status = netStatIpAddr | netStatGateway;
+        msg.nicIpaddr = std::byteswap(net.v4addr);
+        msg.nicIpMask = std::byteswap(net.v4mask);
+        msg.nicGatewayIp = std::byteswap(net.v4gateway);
+        msg.nicStatus = netStatIpAddr | netStatGateway;
 
-        for (size_t i = 0;
-             i < net.v4dns.size() && i < std::size(msg.nic_dns_ip); ++i)
+        for (size_t i = 0; i < net.v4dns.size() && i < std::size(msg.nicDnsIp);
+             ++i)
         {
-            msg.nic_dns_ip[i] = std::byteswap(net.v4dns[i]);
+            msg.nicDnsIp[i] = std::byteswap(net.v4dns[i]);
         }
 
         if (net.v4Dhcp)
         {
-            msg.dhcp_options = netDhcpEnabled;
-            msg.dhcp_status = netDhcpStatIpAddr;
+            msg.dhcpOptions = netDhcpEnabled;
+            msg.dhcpStatus = netDhcpStatIpAddr;
         }
     }
 
-    net.hostName.copy(msg.nic_name.data(), msg.nic_name.size() - 1);
-    net.domainName.copy(msg.nic_domain_name.data(),
-                        msg.nic_domain_name.size() - 1);
+    net.hostName.copy(msg.nicName.data(), msg.nicName.size() - 1);
+    net.domainName.copy(msg.nicDomainName.data(), msg.nicDomainName.size() - 1);
 
     return emitResponse(hdr, response, msg);
 }
@@ -146,7 +145,7 @@ int SmifService::handleNicConfig(const ChifPktHeader& hdr,
 int SmifService::handleIPv6Config(const ChifPktHeader& hdr,
                                   std::span<uint8_t> response)
 {
-    const NetworkConfig net = query(bus_, netInterface_);
+    const NetworkConfig net = query(bus, netInterface);
 
     Pkt8120 msg{};
 
@@ -194,7 +193,7 @@ int SmifService::handleIPv6Config(const ChifPktHeader& hdr,
         msg.gateway.state = v6StateNone;
     }
 
-    msg.post_disp_cfg = postDisplayConfig(net);
+    msg.postDispCfg = postDisplayConfig(net);
 
     return emitResponse(hdr, response, msg);
 }

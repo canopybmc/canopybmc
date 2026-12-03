@@ -103,13 +103,13 @@ class EvStorage
     bool saveAndNotify(std::string_view name);
     size_t serializedSize() const;
 
-    std::filesystem::path path_;
-    std::filesystem::path sramPath_;
-    std::optional<off_t> sramBase_;
-    uint32_t sramSequence_ = 0;
-    size_t sramNextSlot_ = 0;
-    std::vector<EvEntry> entries_;
-    std::vector<ChangeCallback> changeCallbacks_;
+    std::filesystem::path path;
+    std::filesystem::path sramPath;
+    std::optional<off_t> sramBase;
+    uint32_t sramSequence = 0;
+    size_t sramNextSlot = 0;
+    std::vector<EvEntry> entryList;
+    std::vector<ChangeCallback> changeCallbacks;
 };
 
 } // namespace chif

@@ -73,9 +73,9 @@ class SmbiosWriter
     std::filesystem::path outputPath() const;
 
   private:
-    std::filesystem::path dir_;
-    std::vector<uint8_t> records_;
-    uint8_t directoryVersion_{0};
+    std::filesystem::path dir;
+    std::vector<uint8_t> records;
+    uint8_t directoryVersion{0};
 
     // Compute the SMBIOS 3.0 EP checksum.
     static uint8_t computeChecksum(const Smbios3EntryPoint& ep);

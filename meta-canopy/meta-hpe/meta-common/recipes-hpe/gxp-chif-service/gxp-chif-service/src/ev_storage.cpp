@@ -52,20 +52,20 @@ uint32_t slotCrc(std::span<const uint8_t> hdr, std::span<const uint8_t> image)
 
 EvStorage::EvStorage(std::filesystem::path path,
                      std::filesystem::path sramPath) :
-    path_(std::move(path)), sramPath_(std::move(sramPath))
+    path(std::move(path)), sramPath(std::move(sramPath))
 {}
 
 void EvStorage::addChangeCallback(ChangeCallback callback)
 {
-    changeCallbacks_.push_back(std::move(callback));
+    changeCallbacks.push_back(std::move(callback));
 }
 
 int EvStorage::load()
 {
-    entries_.clear();
+    entryList.clear();
 
     // Ensure parent directory exists (normally created by StateDirectory=)
-    auto dir = path_.parent_path();
+    auto dir = path.parent_path();
     if (!dir.empty())
     {
         std::filesystem::create_directories(dir);
@@ -80,7 +80,7 @@ int EvStorage::load()
         fileEntries = parse(*file);
         if (!fileEntries)
         {
-            lg2::error("EV storage: {PATH} is corrupt", "PATH", path_.string());
+            lg2::error("EV storage: {PATH} is corrupt", "PATH", path.string());
         }
     }
 
@@ -94,15 +94,15 @@ int EvStorage::load()
     {
         lg2::warning("EV storage: {PATH} changed outside of this service, "
                      "using it instead of SRAM",
-                     "PATH", path_.string());
+                     "PATH", path.string());
         sram.reset();
     }
 
     if (sram)
     {
-        entries_ = std::move(sram->entries);
+        entryList = std::move(sram->entries);
         lg2::info("EV storage: loaded {COUNT} entries from SRAM", "COUNT",
-                  entries_.size());
+                  entryList.size());
         if (fileCrc != sram->crc)
         {
             saveFile(sram->image);
@@ -117,14 +117,14 @@ int EvStorage::load()
             return -1;
         }
         lg2::info("EV storage: no copy in SRAM or {PATH}, starting fresh",
-                  "PATH", path_.string());
+                  "PATH", path.string());
         return 0;
     }
 
-    entries_ = std::move(*fileEntries);
+    entryList = std::move(*fileEntries);
     lg2::info("EV storage: loaded {COUNT} entries from {PATH}", "COUNT",
-              entries_.size(), "PATH", path_.string());
-    if (sramBase_ && file && !saveSram(*file))
+              entryList.size(), "PATH", path.string());
+    if (sramBase && file && !saveSram(*file))
     {
         lg2::error("EV storage: failed to copy the store to SRAM");
     }
@@ -184,12 +184,12 @@ std::vector<uint8_t> EvStorage::serialize() const
     uint8_t* out = image.data();
 
     uint32_t magic = evFileMagic;
-    auto cnt = static_cast<uint32_t>(entries_.size());
+    auto cnt = static_cast<uint32_t>(entryList.size());
     std::memcpy(out, &magic, sizeof(magic));
     std::memcpy(out + sizeof(magic), &cnt, sizeof(cnt));
     out += headerSize;
 
-    for (const auto& entry : entries_)
+    for (const auto& entry : entryList)
     {
         std::copy_n(entry.name.begin(),
                     std::min(entry.name.size(), maxEvNameLen - 1), out);
@@ -245,20 +245,20 @@ std::optional<EvStorage::SramSlot> EvStorage::readSramSlot(
 std::pair<std::optional<EvStorage::SramSlot>, std::optional<uint32_t>>
     EvStorage::loadSram()
 {
-    sramBase_.reset();
-    sramSequence_ = 0;
-    sramNextSlot_ = 0;
-    if (sramPath_.empty())
+    sramBase.reset();
+    sramSequence = 0;
+    sramNextSlot = 0;
+    if (sramPath.empty())
     {
         return {};
     }
 
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
-    int fd = open(sramPath_.c_str(), O_RDWR | O_CLOEXEC);
+    int fd = open(sramPath.c_str(), O_RDWR | O_CLOEXEC);
     if (fd < 0)
     {
         lg2::error("EV storage: failed to open {PATH}: {ERR}", "PATH",
-                   sramPath_.string(), "ERR", strerror(errno));
+                   sramPath.string(), "ERR", strerror(errno));
         return {};
     }
     auto region = claimSramRegion(fd, evSramTag, 2 * evSramSlotSize);
@@ -267,7 +267,7 @@ std::pair<std::optional<EvStorage::SramSlot>, std::optional<uint32_t>>
         close(fd);
         return {};
     }
-    sramBase_ = region->offset;
+    sramBase = region->offset;
     auto a = readSramSlot(fd, region->offset, 0);
     auto b = readSramSlot(fd, region->offset, 1);
     close(fd);
@@ -285,8 +285,8 @@ std::pair<std::optional<EvStorage::SramSlot>, std::optional<uint32_t>>
     {
         return {};
     }
-    sramSequence_ = newest->sequence;
-    sramNextSlot_ = aNewer ? 1 : 0;
+    sramSequence = newest->sequence;
+    sramNextSlot = aNewer ? 1 : 0;
     std::optional<uint32_t> olderCrc;
     if (older)
     {
@@ -297,21 +297,21 @@ std::pair<std::optional<EvStorage::SramSlot>, std::optional<uint32_t>>
 
 bool EvStorage::saveSram(std::span<const uint8_t> image)
 {
-    if (!sramBase_)
+    if (!sramBase)
     {
         return false;
     }
 
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
-    int fd = open(sramPath_.c_str(), O_WRONLY | O_CLOEXEC);
+    int fd = open(sramPath.c_str(), O_WRONLY | O_CLOEXEC);
     if (fd < 0)
     {
         lg2::error("EV storage: failed to open {PATH}: {ERR}", "PATH",
-                   sramPath_.string(), "ERR", strerror(errno));
+                   sramPath.string(), "ERR", strerror(errno));
         return false;
     }
 
-    uint32_t sequence = sramSequence_ + 1;
+    uint32_t sequence = sramSequence + 1;
     std::vector<uint8_t> buf(slotHeaderSize + image.size());
     uint32_t sequenceLe = htole32(sequence);
     uint32_t length = htole32(static_cast<uint32_t>(image.size()));
@@ -321,8 +321,7 @@ bool EvStorage::saveSram(std::span<const uint8_t> image)
     std::memcpy(buf.data() + slotCrcOffset, &crc, sizeof(crc));
     std::ranges::copy(image, buf.begin() + slotHeaderSize);
 
-    off_t base = *sramBase_ +
-                 static_cast<off_t>(sramNextSlot_ * evSramSlotSize);
+    off_t base = *sramBase + static_cast<off_t>(sramNextSlot * evSramSlotSize);
     bool ok = pwriteAll(fd, buf, base);
     close(fd);
     if (!ok)
@@ -331,14 +330,14 @@ bool EvStorage::saveSram(std::span<const uint8_t> image)
         return false;
     }
 
-    sramSequence_ = sequence;
-    sramNextSlot_ = 1 - sramNextSlot_;
+    sramSequence = sequence;
+    sramNextSlot = 1 - sramNextSlot;
     return true;
 }
 
 std::optional<std::vector<uint8_t>> EvStorage::readFile() const
 {
-    std::ifstream file(path_, std::ios::binary);
+    std::ifstream file(path, std::ios::binary);
     if (!file)
     {
         return std::nullopt;
@@ -346,7 +345,7 @@ std::optional<std::vector<uint8_t>> EvStorage::readFile() const
     std::vector<uint8_t> image((std::istreambuf_iterator<char>(file)), {});
     if (file.bad())
     {
-        lg2::error("EV storage: failed to read {PATH}", "PATH", path_.string());
+        lg2::error("EV storage: failed to read {PATH}", "PATH", path.string());
         return std::nullopt;
     }
     return image;
@@ -354,7 +353,7 @@ std::optional<std::vector<uint8_t>> EvStorage::readFile() const
 
 bool EvStorage::saveFile(std::span<const uint8_t> image)
 {
-    auto tmp = path_;
+    auto tmp = path;
     tmp += ".tmp";
 
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
@@ -371,24 +370,23 @@ bool EvStorage::saveFile(std::span<const uint8_t> image)
     std::error_code ec;
     if (ok)
     {
-        std::filesystem::rename(tmp, path_, ec);
+        std::filesystem::rename(tmp, path, ec);
         ok = !ec;
     }
     if (!ok)
     {
-        lg2::error("EV storage: failed to write {PATH}", "PATH",
-                   path_.string());
+        lg2::error("EV storage: failed to write {PATH}", "PATH", path.string());
         std::filesystem::remove(tmp, ec);
         // Once SRAM moves on by two slots, a stale file would look like a
         // change by an older BMC image on the next load, so drop it.
-        if (sramBase_)
+        if (sramBase)
         {
-            std::filesystem::remove(path_, ec);
+            std::filesystem::remove(path, ec);
         }
         return false;
     }
 
-    auto dir = path_.parent_path();
+    auto dir = path.parent_path();
     if (dir.empty())
     {
         dir = ".";
@@ -405,18 +403,18 @@ bool EvStorage::saveFile(std::span<const uint8_t> image)
 
 std::optional<EvEntry> EvStorage::getByIndex(uint32_t index) const
 {
-    if (index >= entries_.size())
+    if (index >= entryList.size())
     {
         return std::nullopt;
     }
-    return entries_[index];
+    return entryList[index];
 }
 
 std::optional<EvEntry> EvStorage::getByName(const std::string& name) const
 {
-    auto it = std::find_if(entries_.begin(), entries_.end(),
+    auto it = std::find_if(entryList.begin(), entryList.end(),
                            [&](const EvEntry& e) { return e.name == name; });
-    if (it == entries_.end())
+    if (it == entryList.end())
     {
         return std::nullopt;
     }
@@ -435,9 +433,9 @@ bool EvStorage::set(const std::string& name, std::span<const uint8_t> data)
     }
 
     // An existing entry is updated in place.
-    auto it = std::find_if(entries_.begin(), entries_.end(),
+    auto it = std::find_if(entryList.begin(), entryList.end(),
                            [&](const EvEntry& e) { return e.name == name; });
-    if (it != entries_.end())
+    if (it != entryList.end())
     {
         // Verify the size delta still fits within the file limit
         if (data.size() > it->data.size())
@@ -464,29 +462,29 @@ bool EvStorage::set(const std::string& name, std::span<const uint8_t> data)
         return false;
     }
 
-    entries_.push_back({name, std::vector<uint8_t>(data.begin(), data.end())});
+    entryList.push_back({name, std::vector<uint8_t>(data.begin(), data.end())});
     return saveAndNotify(name);
 }
 
 bool EvStorage::del(const std::string& name)
 {
-    auto it = std::find_if(entries_.begin(), entries_.end(),
+    auto it = std::find_if(entryList.begin(), entryList.end(),
                            [&](const EvEntry& e) { return e.name == name; });
-    if (it == entries_.end())
+    if (it == entryList.end())
     {
         return false;
     }
 
-    entries_.erase(it);
+    entryList.erase(it);
     return saveAndNotify(name);
 }
 
 bool EvStorage::deleteAll()
 {
-    entries_.clear();
+    entryList.clear();
     // Empty the older slot as well, so a corrupt newest slot cannot bring
     // the deleted store back.
-    if (sramBase_ && !saveSram(serialize()))
+    if (sramBase && !saveSram(serialize()))
     {
         return false;
     }
@@ -495,7 +493,7 @@ bool EvStorage::deleteAll()
 
 uint32_t EvStorage::count() const
 {
-    return static_cast<uint32_t>(entries_.size());
+    return static_cast<uint32_t>(entryList.size());
 }
 
 size_t EvStorage::remainingSize() const
@@ -507,7 +505,7 @@ size_t EvStorage::remainingSize() const
 size_t EvStorage::serializedSize() const
 {
     size_t total = headerSize;
-    for (const auto& entry : entries_)
+    for (const auto& entry : entryList)
     {
         total += entryOverhead + entry.data.size();
     }
@@ -520,7 +518,7 @@ bool EvStorage::saveAndNotify(std::string_view name)
     {
         return false;
     }
-    for (const auto& cb : changeCallbacks_)
+    for (const auto& cb : changeCallbacks)
     {
         cb(name);
     }
@@ -531,7 +529,7 @@ bool EvStorage::save()
 {
     auto image = serialize();
 
-    if (!sramBase_)
+    if (!sramBase)
     {
         return saveFile(image);
     }

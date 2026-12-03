@@ -19,7 +19,7 @@ class MdrBridge
     bool synchronize();
 
   private:
-    sdbusplus::bus_t& bus_;
+    sdbusplus::bus_t& bus;
 };
 
 } // namespace chif

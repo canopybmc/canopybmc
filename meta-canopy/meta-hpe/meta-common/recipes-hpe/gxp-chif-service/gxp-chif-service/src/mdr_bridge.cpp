@@ -18,17 +18,17 @@ constexpr auto mdrService = "xyz.openbmc_project.Smbios.MDR_V2";
 constexpr auto mdrPath = "/xyz/openbmc_project/Smbios/MDR_V2";
 } // namespace
 
-MdrBridge::MdrBridge(sdbusplus::bus_t& bus) : bus_(bus) {}
+MdrBridge::MdrBridge(sdbusplus::bus_t& bus) : bus(bus) {}
 
 bool MdrBridge::synchronize()
 {
     try
     {
         auto method =
-            bus_.new_method_call(mdrService, mdrPath, MDRV2::interface,
-                                 MDRV2::method_names::agent_synchronize_data);
+            bus.new_method_call(mdrService, mdrPath, MDRV2::interface,
+                                MDRV2::method_names::agent_synchronize_data);
 
-        bus_.call_noreply(method);
+        bus.call_noreply(method);
         lg2::info("MDR AgentSynchronizeData called successfully");
         return true;
     }

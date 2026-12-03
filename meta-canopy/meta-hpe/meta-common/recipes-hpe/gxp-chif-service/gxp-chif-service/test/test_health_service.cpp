@@ -33,8 +33,8 @@ class HealthServiceTest : public ::testing::Test
         return pkt;
     }
 
-    HealthService service_;
-    std::array<uint8_t, maxPacketSize> resp_{};
+    HealthService service;
+    std::array<uint8_t, maxPacketSize> resp{};
 };
 
 TEST_F(HealthServiceTest, LedSetEchoesTypeWithoutResponseBit)
@@ -44,18 +44,18 @@ TEST_F(HealthServiceTest, LedSetEchoesTypeWithoutResponseBit)
                                         0x01, 0x01, 0x00};
     auto pkt = makeRequest(req);
 
-    int n = service_.handle(pkt, resp_);
+    int n = service.handle(pkt, resp);
     ASSERT_EQ(n, 12);
 
-    auto hdr = parseHeader(resp_);
+    auto hdr = parseHeader(resp);
     EXPECT_EQ(hdr.pktSize, 12);
     EXPECT_EQ(hdr.sequence, 7);
     EXPECT_EQ(hdr.command, 0x14);
     EXPECT_EQ(hdr.serviceId, healthServiceId);
-    EXPECT_EQ(resp_[8], 0x14);
-    EXPECT_EQ(resp_[9], 0x01);
-    EXPECT_EQ(resp_[10], 0x02);
-    EXPECT_EQ(resp_[11], 0x00);
+    EXPECT_EQ(resp[8], 0x14);
+    EXPECT_EQ(resp[9], 0x01);
+    EXPECT_EQ(resp[10], 0x02);
+    EXPECT_EQ(resp[11], 0x00);
 }
 
 TEST_F(HealthServiceTest, LedGetUnknownLedFails)
@@ -63,8 +63,8 @@ TEST_F(HealthServiceTest, LedGetUnknownLedFails)
     const std::array<uint8_t, 5> req = {0x14, 0x01, 0x03, 0x01, 0x00};
     auto pkt = makeRequest(req);
 
-    ASSERT_EQ(service_.handle(pkt, resp_), 12);
-    EXPECT_EQ(resp_[11], 0x01);
+    ASSERT_EQ(service.handle(pkt, resp), 12);
+    EXPECT_EQ(resp[11], 0x01);
 }
 
 TEST_F(HealthServiceTest, PostFlagsReply)
@@ -72,10 +72,10 @@ TEST_F(HealthServiceTest, PostFlagsReply)
     const std::array<uint8_t, 1> req = {0x1D};
     auto pkt = makeRequest(req);
 
-    ASSERT_EQ(service_.handle(pkt, resp_), 10);
-    EXPECT_EQ(parseHeader(resp_).command, 0x1D);
-    EXPECT_EQ(resp_[8], 0x1D);
-    EXPECT_EQ(resp_[9], 0x00);
+    ASSERT_EQ(service.handle(pkt, resp), 10);
+    EXPECT_EQ(parseHeader(resp).command, 0x1D);
+    EXPECT_EQ(resp[8], 0x1D);
+    EXPECT_EQ(resp[9], 0x00);
 }
 
 TEST_F(HealthServiceTest, UnsupportedTypeGetsHeaderOnlyReply)
@@ -83,6 +83,6 @@ TEST_F(HealthServiceTest, UnsupportedTypeGetsHeaderOnlyReply)
     const std::array<uint8_t, 4> req = {0x15, 0x00, 0x00, 0x00};
     auto pkt = makeRequest(req);
 
-    ASSERT_EQ(service_.handle(pkt, resp_), 8);
-    EXPECT_EQ(parseHeader(resp_).command, 0x15);
+    ASSERT_EQ(service.handle(pkt, resp), 8);
+    EXPECT_EQ(parseHeader(resp).command, 0x15);
 }
