@@ -2,9 +2,10 @@
 // Copyright (C) 2026 9elements GmbH
 
 #include "byte_helpers.hpp"
-#include "packet.hpp"
+#include "protocol.hpp"
 #include "rom_service.hpp"
 #include "smbios_writer.hpp"
+#include "wire_helpers.hpp"
 
 #include <array>
 #include <cstdint>
@@ -37,25 +38,16 @@ class RomServiceTest : public ::testing::Test
         std::filesystem::remove_all(testDir);
     }
 
-    // Build a raw request packet
     static std::vector<uint8_t> makeRequest(
         uint16_t command, std::span<const uint8_t> payload = {},
         uint16_t seq = 1)
     {
-        std::vector<uint8_t> pkt(sizeof(ChifPktHeader) + payload.size());
-        ChifPktHeader hdr{};
-        hdr.pktSize = static_cast<uint16_t>(pkt.size());
-        hdr.sequence = seq;
-        hdr.command = command;
-        hdr.serviceId = romServiceId;
-        hdr.version = 0x01;
-        std::memcpy(pkt.data(), &hdr, sizeof(hdr));
-        if (!payload.empty())
-        {
-            std::memcpy(pkt.data() + sizeof(hdr), payload.data(),
-                        payload.size());
-        }
-        return pkt;
+        return test::makePacket(romServiceId, command, payload, seq);
+    }
+
+    int handle(std::span<const uint8_t> packet)
+    {
+        return test::handleInto(*service, packet, respBuf);
     }
 
     // Wrap raw SMBIOS records in HPE ROM blob format.
@@ -87,12 +79,12 @@ TEST_F(RomServiceTest, ServiceId)
 TEST_F(RomServiceTest, BeginCommand)
 {
     auto req = makeRequest(romCmdBegin);
-    int n = service->handle(req, respBuf);
+    int n = handle(req);
 
     // ROM responses are header-only (8 bytes) with no response bit
-    ASSERT_EQ(static_cast<size_t>(n), sizeof(ChifPktHeader));
+    ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
-    auto rspHdr = parseHeader(
+    auto rspHdr = test::parseHeader(
         std::span<const uint8_t>(respBuf.data(), static_cast<size_t>(n)));
     EXPECT_EQ(rspHdr.command, romCmdBegin); // no response bit for ROM
     EXPECT_EQ(rspHdr.sequence, 1);
@@ -102,7 +94,7 @@ TEST_F(RomServiceTest, RecordCommand)
 {
     // Begin first
     auto beginReq = makeRequest(romCmdBegin);
-    service->handle(beginReq, respBuf);
+    handle(beginReq);
 
     // Send a record wrapped in HPE blob format
     std::vector<uint8_t> rawRecord = {
@@ -117,12 +109,12 @@ TEST_F(RomServiceTest, RecordCommand)
 
     auto blob = wrapInBlob({rawRecord});
     auto req = makeRequest(romCmdRecord, blob, 2);
-    int n = service->handle(req, respBuf);
+    int n = handle(req);
 
     // ROM responses are header-only (8 bytes)
-    ASSERT_EQ(static_cast<size_t>(n), sizeof(ChifPktHeader));
+    ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
-    auto rspHdr = parseHeader(
+    auto rspHdr = test::parseHeader(
         std::span<const uint8_t>(respBuf.data(), static_cast<size_t>(n)));
     EXPECT_EQ(rspHdr.command, romCmdRecord); // no response bit for ROM
     EXPECT_EQ(rspHdr.sequence, 2);
@@ -134,14 +126,14 @@ TEST_F(RomServiceTest, RecordCommand)
 TEST_F(RomServiceTest, EmptyRecordHandledGracefully)
 {
     auto beginReq = makeRequest(romCmdBegin);
-    service->handle(beginReq, respBuf);
+    handle(beginReq);
 
     // Send header-only (no payload)
     auto req = makeRequest(romCmdRecord);
-    int n = service->handle(req, respBuf);
+    int n = handle(req);
 
     // Still get a header-only response
-    ASSERT_EQ(static_cast<size_t>(n), sizeof(ChifPktHeader));
+    ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
     // No data should have been accumulated
     EXPECT_EQ(writer->dataSize(), 0U);
@@ -150,20 +142,20 @@ TEST_F(RomServiceTest, EmptyRecordHandledGracefully)
 TEST_F(RomServiceTest, EndCommandFinalizesFile)
 {
     auto beginReq = makeRequest(romCmdBegin);
-    service->handle(beginReq, respBuf);
+    handle(beginReq);
 
     // Add a record in blob format
     std::vector<uint8_t> rec = {0x01, 0x04, 0x01, 0x00, 0x00, 0x00};
     auto blob = wrapInBlob({rec});
     auto recReq = makeRequest(romCmdRecord, blob, 2);
-    service->handle(recReq, respBuf);
+    handle(recReq);
 
     // End
     auto endReq = makeRequest(romCmdEnd, {}, 3);
-    int n = service->handle(endReq, respBuf);
+    int n = handle(endReq);
 
-    ASSERT_EQ(static_cast<size_t>(n), sizeof(ChifPktHeader));
-    auto rspHdr = parseHeader(
+    ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
+    auto rspHdr = test::parseHeader(
         std::span<const uint8_t>(respBuf.data(), static_cast<size_t>(n)));
     EXPECT_EQ(rspHdr.command, romCmdEnd); // no response bit for ROM
     EXPECT_EQ(rspHdr.sequence, 3);
@@ -178,8 +170,8 @@ TEST_F(RomServiceTest, FullSequence)
 
     // Begin
     auto beginReq = makeRequest(romCmdBegin, {}, 1);
-    int n = service->handle(beginReq, respBuf);
-    ASSERT_EQ(static_cast<size_t>(n), sizeof(ChifPktHeader));
+    int n = handle(beginReq);
+    ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
     // Record 1: Type 1 (System Information)
     std::vector<uint8_t> rec1 = {0x01, 0x1B, 0x01, 0x00};
@@ -192,8 +184,8 @@ TEST_F(RomServiceTest, FullSequence)
 
     auto blob1 = wrapInBlob({rec1});
     auto recReq1 = makeRequest(romCmdRecord, blob1, 2);
-    n = service->handle(recReq1, respBuf);
-    ASSERT_EQ(static_cast<size_t>(n), sizeof(ChifPktHeader));
+    n = handle(recReq1);
+    ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
     // Record 2: Type 17 (Memory Device)
     std::vector<uint8_t> rec17 = {0x11, 0x54, 0x11, 0x00};
@@ -207,13 +199,13 @@ TEST_F(RomServiceTest, FullSequence)
 
     auto blob17 = wrapInBlob({rec17});
     auto recReq2 = makeRequest(romCmdRecord, blob17, 3);
-    n = service->handle(recReq2, respBuf);
-    ASSERT_EQ(static_cast<size_t>(n), sizeof(ChifPktHeader));
+    n = handle(recReq2);
+    ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
     // End
     auto endReq = makeRequest(romCmdEnd, {}, 4);
-    n = service->handle(endReq, respBuf);
-    ASSERT_EQ(static_cast<size_t>(n), sizeof(ChifPktHeader));
+    n = handle(endReq);
+    ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
     // Verify output file
     ASSERT_TRUE(std::filesystem::exists(writer->outputPath()));
@@ -239,7 +231,7 @@ TEST_F(RomServiceTest, BlobCommand)
 {
     // Begin
     auto beginReq = makeRequest(romCmdBegin, {}, 1);
-    service->handle(beginReq, respBuf);
+    handle(beginReq);
 
     // Blob: multiple records in a single blob-formatted payload
     std::vector<uint8_t> r1 = {0x01, 0x04, 0x01, 0x00, 0x00, 0x00};
@@ -247,16 +239,16 @@ TEST_F(RomServiceTest, BlobCommand)
     auto blob = wrapInBlob({r1, r4});
 
     auto blobReq = makeRequest(romCmdBlob, blob, 2);
-    int n = service->handle(blobReq, respBuf);
-    ASSERT_EQ(static_cast<size_t>(n), sizeof(ChifPktHeader));
+    int n = handle(blobReq);
+    ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
     // Verify data size matches raw records (blob wrapper stripped)
     EXPECT_EQ(writer->dataSize(), r1.size() + r4.size());
 
     // End
     auto endReq = makeRequest(romCmdEnd, {}, 3);
-    n = service->handle(endReq, respBuf);
-    ASSERT_EQ(static_cast<size_t>(n), sizeof(ChifPktHeader));
+    n = handle(endReq);
+    ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
     EXPECT_TRUE(std::filesystem::exists(writer->outputPath()));
 }
@@ -265,7 +257,7 @@ TEST_F(RomServiceTest, UnknownCommandDropped)
 {
     // Unknown ROM command should return -1 (no response)
     auto req = makeRequest(0x00FF);
-    int n = service->handle(req, respBuf);
+    int n = handle(req);
     EXPECT_EQ(n, -1);
 }
 
@@ -273,10 +265,10 @@ TEST_F(RomServiceTest, ResponseEchoesSequence)
 {
     // Verify response echoes the request's sequence number
     auto req = makeRequest(romCmdBegin, {}, 0xABCD);
-    int n = service->handle(req, respBuf);
+    int n = handle(req);
 
     ASSERT_GT(n, 0);
-    auto rspHdr = parseHeader(
+    auto rspHdr = test::parseHeader(
         std::span<const uint8_t>(respBuf.data(), static_cast<size_t>(n)));
     EXPECT_EQ(rspHdr.sequence, 0xABCD);
 }

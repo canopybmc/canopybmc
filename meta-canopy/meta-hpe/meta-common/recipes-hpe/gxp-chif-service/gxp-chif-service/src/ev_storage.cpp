@@ -8,6 +8,7 @@
 
 #include <fcntl.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include <phosphor-logging/lg2.hpp>
 
@@ -23,6 +24,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -444,8 +446,7 @@ const EvEntry* EvStorage::find(std::string_view name) const noexcept
 std::expected<void, EvError> EvStorage::set(std::string_view name,
                                             std::span<const uint8_t> data)
 {
-    if (name.empty() || name.size() >= maxEvNameLen ||
-        name.contains('\0'))
+    if (name.empty() || name.size() >= maxEvNameLen || name.contains('\0'))
     {
         return std::unexpected(EvError::nameTooLong);
     }

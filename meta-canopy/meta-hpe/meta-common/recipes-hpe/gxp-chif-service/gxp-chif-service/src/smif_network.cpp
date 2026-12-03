@@ -2,18 +2,20 @@
 // Copyright (C) 2026 9elements GmbH
 #include "net_config.hpp"
 #include "net_packets.hpp"
-#include "packet.hpp"
+#include "protocol.hpp"
 #include "smif_service.hpp"
 
 #include <sdbusplus/bus.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace chif
@@ -21,6 +23,15 @@ namespace chif
 
 namespace
 {
+
+// The packet structs are packed and trivially copyable, so their object
+// representation is the wire layout.
+template <typename T>
+    requires std::is_trivially_copyable_v<T>
+std::array<uint8_t, sizeof(T)> rawBytes(const T& value)
+{
+    return std::bit_cast<std::array<uint8_t, sizeof(T)>>(value);
+}
 
 NetworkConfig query(sdbusplus::bus_t* bus, const std::string& iface)
 {
@@ -59,8 +70,7 @@ uint8_t postDisplayConfig(const NetworkConfig& net)
 
 } // namespace
 
-int SmifService::handleIPv4Config(const ChifPktHeader& hdr,
-                                  std::span<uint8_t> response)
+void SmifService::ipv4Config(const Request& /*req*/, Writer& writer)
 {
     const NetworkConfig net = query(bus, netInterface);
 
@@ -103,11 +113,10 @@ int SmifService::handleIPv4Config(const ChifPktHeader& hdr,
     net.hostName.copy(intf.hostName.data(), intf.hostName.size() - 1);
     net.domainName.copy(intf.domainName.data(), intf.domainName.size() - 1);
 
-    return emitResponse(hdr, response, msg);
+    writer.bytes(rawBytes(msg));
 }
 
-int SmifService::handleNicConfig(const ChifPktHeader& hdr,
-                                 std::span<uint8_t> response)
+void SmifService::nicConfig(const Request& /*req*/, Writer& writer)
 {
     const NetworkConfig net = query(bus, netInterface);
 
@@ -139,11 +148,10 @@ int SmifService::handleNicConfig(const ChifPktHeader& hdr,
     net.hostName.copy(msg.nicName.data(), msg.nicName.size() - 1);
     net.domainName.copy(msg.nicDomainName.data(), msg.nicDomainName.size() - 1);
 
-    return emitResponse(hdr, response, msg);
+    writer.bytes(rawBytes(msg));
 }
 
-int SmifService::handleIPv6Config(const ChifPktHeader& hdr,
-                                  std::span<uint8_t> response)
+void SmifService::ipv6Config(const Request& /*req*/, Writer& writer)
 {
     const NetworkConfig net = query(bus, netInterface);
 
@@ -195,7 +203,7 @@ int SmifService::handleIPv6Config(const ChifPktHeader& hdr,
 
     msg.postDispCfg = postDisplayConfig(net);
 
-    return emitResponse(hdr, response, msg);
+    writer.bytes(rawBytes(msg));
 }
 
 } // namespace chif

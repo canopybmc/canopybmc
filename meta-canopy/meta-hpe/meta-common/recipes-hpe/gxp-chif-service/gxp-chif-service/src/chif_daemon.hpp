@@ -2,13 +2,17 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
-#include "packet.hpp"
+#include "channel.hpp"
+#include "protocol.hpp"
 
 #include <systemd/sd-event.h>
 
 #include <array>
+#include <cstdint>
 #include <memory>
-#include <unordered_map>
+#include <optional>
+#include <span>
+#include <vector>
 
 namespace chif
 {
@@ -18,29 +22,40 @@ class ChifDaemon
   public:
     explicit ChifDaemon(std::unique_ptr<Channel> channel);
 
-    // Register a service handler. Overwrites any prior handler for the
-    // same service_id.
+    ChifDaemon(const ChifDaemon&) = delete;
+    ChifDaemon& operator=(const ChifDaemon&) = delete;
+    ChifDaemon(ChifDaemon&&) = delete;
+    ChifDaemon& operator=(ChifDaemon&&) = delete;
+    ~ChifDaemon();
+
+    // Registers a service handler, replacing any prior handler for the
+    // same service ID.
     void registerHandler(std::unique_ptr<ServiceHandler> handler);
 
-    // Run the main packet loop, using a given sd_event.
-    void run(sd_event* loop);
+    // Handles one request packet. Returns the reply to send, which stays
+    // valid until the next call, or nullopt if there is none.
+    std::optional<std::span<const uint8_t>> process(
+        std::span<const uint8_t> request);
 
-    // Exit the event loop.
-    void stop();
+    // Reads one packet from the channel, handles it and sends the reply.
+    // Returns false if no packet was pending.
+    bool pump();
+
+    // Runs the packet loop on the given event loop until it exits.
+    void run(sd_event* event);
 
   private:
     static int onChannelIo(sd_event_source* source, int fd, uint32_t revents,
                            void* userdata);
-    void processOnce();
+
+    ServiceHandler* findHandler(uint8_t serviceId) const;
 
     std::unique_ptr<Channel> channel;
-    std::unordered_map<uint8_t, std::unique_ptr<ServiceHandler>> handlers;
+    std::vector<std::unique_ptr<ServiceHandler>> handlers;
+    sd_event_source* ioSource = nullptr;
 
-    sd_event* event{nullptr};
-    sd_event_source* ioSource{nullptr};
-
-    std::array<uint8_t, maxPacketSize> recvBuf{};
-    std::array<uint8_t, maxPacketSize> respBuf{};
+    std::array<uint8_t, maxPacketSize> rx{};
+    std::array<uint8_t, maxPacketSize> tx{};
 };
 
 } // namespace chif
