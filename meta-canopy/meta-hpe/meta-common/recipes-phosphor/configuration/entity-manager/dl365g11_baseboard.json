@@ -954,9 +954,7 @@
     "xyz.openbmc_project.Inventory.Item": {
         "PrettyName": "ProLiant DL365 Gen11"
     },
-    "xyz.openbmc_project.Inventory.Item.Board.Motherboard": {
-        "ProductId": "0x245"
-    },
+    "xyz.openbmc_project.Inventory.Item.Board.Motherboard": {},
     "xyz.openbmc_project.Inventory.Item.System": {
         "PartNumber": "$PartNumber",
         "SerialNumber": "$SerialNumber"

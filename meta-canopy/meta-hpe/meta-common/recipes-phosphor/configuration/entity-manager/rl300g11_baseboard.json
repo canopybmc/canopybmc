@@ -617,9 +617,7 @@
     "xyz.openbmc_project.Inventory.Item": {
         "PrettyName": "ProLiant RL300 Gen11"
     },
-    "xyz.openbmc_project.Inventory.Item.Board.Motherboard": {
-        "ProductId": "0x250"
-    },
+    "xyz.openbmc_project.Inventory.Item.Board.Motherboard": {},
     "xyz.openbmc_project.Inventory.Item.System": {
         "PartNumber": "$PartNumber",
         "SerialNumber": "$SerialNumber"
