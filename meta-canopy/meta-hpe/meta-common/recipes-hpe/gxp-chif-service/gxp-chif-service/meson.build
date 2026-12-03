@@ -51,6 +51,7 @@ chif_core = static_library(
     'src/channel.cpp',
     'src/chif_daemon.cpp',
     'src/ev_storage.cpp',
+    'src/flash.cpp',
     'src/health_service.cpp',
     'src/mdr_bridge.cpp',
     'src/net_config.cpp',

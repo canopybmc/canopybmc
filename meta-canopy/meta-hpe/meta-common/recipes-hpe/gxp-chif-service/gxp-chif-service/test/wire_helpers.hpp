@@ -35,6 +35,12 @@ class PacketBuilder
         return u16(static_cast<uint16_t>(v >> 16));
     }
 
+    PacketBuilder& u64(uint64_t v)
+    {
+        u32(static_cast<uint32_t>(v));
+        return u32(static_cast<uint32_t>(v >> 32));
+    }
+
     PacketBuilder& str(std::string_view s, size_t width)
     {
         for (size_t i = 0; i < width; ++i)

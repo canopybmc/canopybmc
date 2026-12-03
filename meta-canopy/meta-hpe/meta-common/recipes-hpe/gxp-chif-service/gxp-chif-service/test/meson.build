@@ -25,6 +25,7 @@ tests = [
     'ev_storage',
     'health_service',
     'net_packets',
+    'platdef_extract',
     'platdef_query',
     'protocol',
     'rom_service',

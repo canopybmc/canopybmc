@@ -2,7 +2,10 @@
 // Copyright (C) 2026 9elements GmbH
 #include "sram_regions.hpp"
 
+#include "flash.hpp"
+
 #include <endian.h>
+#include <fcntl.h>
 #include <mtd/mtd-abi.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -18,8 +21,6 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <format>
-#include <fstream>
 #include <optional>
 #include <span>
 #include <string>
@@ -190,22 +191,7 @@ uint32_t crc32Of(std::span<const uint8_t> buf, uint32_t crc)
 
 std::filesystem::path findSramDevice()
 {
-    std::ifstream mtds("/proc/mtd");
-    std::string line;
-    const std::string quoted = std::format("\"{}\"", sramMtdName);
-    while (std::getline(mtds, line))
-    {
-        if (!line.ends_with(quoted))
-        {
-            continue;
-        }
-        auto colon = line.find(':');
-        if (colon != std::string::npos)
-        {
-            return std::filesystem::path("/dev") / line.substr(0, colon);
-        }
-    }
-    return {};
+    return findMtdDevice(sramMtdName);
 }
 
 std::optional<SramRegion> claimSramRegion(int fd, uint32_t tag, size_t size)

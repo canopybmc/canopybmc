@@ -7,249 +7,275 @@
 
 #include "uefi_fv.hpp"
 
+#include "flash.hpp"
+#include "wire.hpp"
+
 #include <phosphor-logging/lg2.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <ios>
-#include <istream>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace chif
 {
 
-// Internal UEFI packed structures, not exposed in the header.
-#pragma pack(push, 1)
-
-struct EfiFvHeader
+namespace
 {
-    std::array<uint8_t, 16> zeroVector;
+
+constexpr uint64_t fvAlignment = 0x10000;
+constexpr uint32_t fvhSignature = 0x4856465F; // '_FVH'
+constexpr uint8_t fileTypeFreeform = 0x02;
+constexpr uint8_t ffsAttribLargeFile = 0x01;
+constexpr uint8_t sectionRaw = 0x19;
+constexpr uint8_t sectionGuidDefined = 0x02;
+// Common section header and the section definition GUID
+constexpr uint32_t guidSectionHeaderSize = 20;
+
+constexpr EfiGuid ffs2Guid = {0x8C8CE578,
+                              0x8A3D,
+                              0x4F1C,
+                              {0x99, 0x35, 0x89, 0x61, 0x85, 0xC3, 0x2D, 0xD3}};
+
+constexpr EfiGuid allOnesGuid = {
+    0xFFFFFFFF,
+    0xFFFF,
+    0xFFFF,
+    {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}};
+
+// EFI_FIRMWARE_VOLUME_HEADER but without the block map
+struct FvHeader
+{
+    static constexpr size_t wireSize = 56;
+
     EfiGuid fileSystemGuid;
-    uint64_t fvLength;
-    uint32_t signature; // '_FVH' = 0x4856465F
-    uint32_t attributes;
-    uint16_t headerLength;
-    uint16_t checksum;
-    uint16_t extHeaderOffset;
-    uint8_t reserved;
-    uint8_t revision;
-};
+    uint64_t fvLength = 0;
+    uint32_t signature = 0;
+    uint16_t extHeaderOffset = 0;
 
-struct EfiFvExtHeader
-{
-    EfiGuid fvName;
-    uint32_t extHeaderSize;
-};
-
-struct EfiFfsFileHeader
-{
-    EfiGuid name;
-    uint16_t integrityCheck;
-    uint8_t type;
-    uint8_t attributes;
-    std::array<uint8_t, 3> size;
-    uint8_t state;
-};
-
-struct EfiSectionHeader
-{
-    std::array<uint8_t, 3> size;
-    uint8_t type;
-};
-
-#pragma pack(pop)
-
-static constexpr uint32_t efiFvhSignature = 0x4856465F; // '_FVH'
-static constexpr uint8_t efiFvFileTypeFreeform = 0x02;
-static constexpr uint8_t efiFfsLargeFile = 0x01;
-static constexpr uint8_t efiSectionRaw = 0x19;
-static constexpr uint8_t efiSectionGuidDefined = 0x02;
-
-// EFI FFS2 file system GUID: {8C8CE578-8A3D-4F1C-9935-896185C32DD3}
-static constexpr EfiGuid ffs2Guid = {
-    0x8C8CE578,
-    0x8A3D,
-    0x4F1C,
-    {0x99, 0x35, 0x89, 0x61, 0x85, 0xC3, 0x2D, 0xD3}};
-
-static bool guidEqual(const EfiGuid& a, const EfiGuid& b)
-{
-    return std::memcmp(&a, &b, sizeof(EfiGuid)) == 0;
-}
-
-static bool guidIsAllFf(const EfiGuid& g)
-{
-    static constexpr EfiGuid allFf = {
-        0xFFFFFFFF,
-        0xFFFF,
-        0xFFFF,
-        {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}};
-    return guidEqual(g, allFf);
-}
-
-// Read size bytes at offset into out. Returns false on a short read.
-static bool readAt(std::istream& rom, size_t offset, void* out, size_t size)
-{
-    rom.seekg(static_cast<std::streamoff>(offset));
-    rom.read(static_cast<char*>(out), static_cast<std::streamsize>(size));
-    return rom.good();
-}
-
-static uint32_t ffsFileSize(const EfiFfsFileHeader& hdr)
-{
-    return static_cast<uint32_t>(hdr.size[0]) |
-           (static_cast<uint32_t>(hdr.size[1]) << 8) |
-           (static_cast<uint32_t>(hdr.size[2]) << 16);
-}
-
-std::vector<uint8_t> extractFfsFile(std::istream& rom, size_t romSize,
-                                    const EfiGuid& fvGuid,
-                                    const EfiGuid& fileGuid)
-{
-    size_t fvOffset = 0;
-    while (fvOffset + sizeof(EfiFvHeader) < romSize)
+    static FvHeader decode(wire::ByteReader& reader)
     {
-        EfiFvHeader fvHdr{};
-        if (!readAt(rom, fvOffset, &fvHdr, sizeof(fvHdr)))
+        FvHeader h;
+        reader.skip(16); // zero vector
+        h.fileSystemGuid = EfiGuid::decode(reader);
+        h.fvLength = reader.u64();
+        h.signature = reader.u32();
+        reader.skip(4); // attributes
+        reader.skip(2); // header length
+        reader.skip(2); // checksum
+        h.extHeaderOffset = reader.u16();
+        reader.skip(2); // reserved, revision
+        return h;
+    }
+};
+
+// EFI_FIRMWARE_VOLUME_EXT_HEADER
+struct FvExtHeader
+{
+    static constexpr size_t wireSize = 20;
+
+    EfiGuid fvName;
+    uint32_t extHeaderSize = 0;
+
+    static FvExtHeader decode(wire::ByteReader& reader)
+    {
+        FvExtHeader extHeader;
+        extHeader.fvName = EfiGuid::decode(reader);
+        extHeader.extHeaderSize = reader.u32();
+        return extHeader;
+    }
+};
+
+// EFI_FFS_FILE_HEADER
+struct FfsFileHeader
+{
+    static constexpr size_t wireSize = 24;
+
+    EfiGuid name;
+    uint8_t type = 0;
+    uint8_t attributes = 0;
+    uint32_t size = 0; // 24 bits on the wire
+
+    static FfsFileHeader decode(wire::ByteReader& reader)
+    {
+        FfsFileHeader fileHeader;
+        fileHeader.name = EfiGuid::decode(reader);
+        reader.skip(2); // integrity check
+        fileHeader.type = reader.u8();
+        fileHeader.attributes = reader.u8();
+        fileHeader.size = reader.u16();
+        fileHeader.size |= static_cast<uint32_t>(reader.u8()) << 16;
+        reader.skip(1); // state
+        return fileHeader;
+    }
+};
+
+template <typename T>
+    requires wire::Decodable<T>
+std::optional<T> readAt(const FlashReader& rom, uint64_t offset)
+{
+    std::array<uint8_t, T::wireSize> raw{};
+    if (!rom.read(offset, raw))
+    {
+        return std::nullopt;
+    }
+
+    wire::ByteReader reader(raw);
+    return T::decode(reader);
+}
+
+uint64_t alignUp(uint64_t value, uint64_t alignment)
+{
+    return (value + alignment - 1) & ~(alignment - 1);
+}
+
+struct Payload
+{
+    uint64_t offset;
+    uint64_t size;
+};
+
+std::optional<Payload> filePayload(const FlashReader& rom, uint64_t offset,
+                                   const FfsFileHeader& file)
+{
+    Payload p{offset + FfsFileHeader::wireSize,
+              file.size - FfsFileHeader::wireSize};
+
+    if (file.type != fileTypeFreeform || p.size <= 4)
+    {
+        return p;
+    }
+
+    // [u24 size][u8 type]
+    std::array<uint8_t, 4> section{};
+
+    if (!rom.read(p.offset, section))
+    {
+        lg2::error("UEFI FV: section header read failed");
+        return std::nullopt;
+    }
+
+    if (section[3] == sectionRaw)
+    {
+        p.offset += section.size();
+        p.size -= section.size();
+    }
+    else if (section[3] == sectionGuidDefined)
+    {
+        if (p.size <= guidSectionHeaderSize)
+        {
+            return std::nullopt;
+        }
+
+        p.offset += guidSectionHeaderSize;
+        p.size -= guidSectionHeaderSize;
+    }
+
+    return p;
+}
+
+// Walks the files of a firmware volume. Returns the payload of fileGuid.
+std::optional<std::vector<uint8_t>> findFile(
+    const FlashReader& rom, uint64_t fileOffset, uint64_t fvEnd,
+    const EfiGuid& fileGuid)
+{
+    while (fileOffset + FfsFileHeader::wireSize < fvEnd)
+    {
+        fileOffset = alignUp(fileOffset, 8);
+        auto file = readAt<FfsFileHeader>(rom, fileOffset);
+        if (!file || file->name == allOnesGuid ||
+            file->size < FfsFileHeader::wireSize)
+        {
+            return std::nullopt;
+        }
+
+        if (file->name == fileGuid &&
+            (file->attributes & ffsAttribLargeFile) == 0)
+        {
+            auto payload = filePayload(rom, fileOffset, *file);
+            if (!payload)
+            {
+                return std::nullopt;
+            }
+
+            if (payload->size > maxFfsPayload)
+            {
+                lg2::error("UEFI FV: file of {SZ} bytes exceeds the limit",
+                           "SZ", payload->size);
+                return std::nullopt;
+            }
+
+            std::vector<uint8_t> data(payload->size);
+            if (!rom.read(payload->offset, data))
+            {
+                lg2::error("UEFI FV: read failed at offset {OFF}", "OFF",
+                           lg2::hex, payload->offset);
+                return std::nullopt;
+            }
+
+            lg2::info("UEFI FV: extracted {SZ} bytes", "SZ", data.size());
+            return data;
+        }
+
+        fileOffset += file->size;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+std::vector<uint8_t> extractFfsFile(
+    const FlashReader& rom, const EfiGuid& fvGuid, const EfiGuid& fileGuid)
+{
+    const uint64_t romSize = rom.size();
+    uint64_t fvOffset = 0;
+    while (fvOffset + FvHeader::wireSize < romSize)
+    {
+        auto fv = readAt<FvHeader>(rom, fvOffset);
+        if (!fv)
         {
             break;
         }
 
-        if (fvHdr.signature != efiFvhSignature)
+        if (fv->signature != fvhSignature)
         {
-            fvOffset += 0x10000;
+            fvOffset += fvAlignment;
             continue;
         }
 
-        // Valid FV. Compute the step from fvLength, aligned up to 64k.
-        auto fvLen = static_cast<size_t>(fvHdr.fvLength);
-        if ((fvLen & 0xFFFF) != 0)
-        {
-            fvLen = (fvLen & ~size_t{0xFFFF}) + 0x10000;
-        }
-        if (fvLen == 0)
-        {
-            fvLen = 0x10000;
-        }
+        // Volumes are 64 KiB aligned. Clamp the length first, so a corrupt
+        // one cannot overflow the offset.
+        const uint64_t fvLength = std::min(fv->fvLength, romSize - fvOffset);
+        const uint64_t step =
+            std::max(alignUp(fvLength, fvAlignment), fvAlignment);
+        const uint64_t fvEnd = fvOffset + fvLength;
 
-        if (!guidEqual(fvHdr.fileSystemGuid, ffs2Guid))
+        if (fv->fileSystemGuid != ffs2Guid || fv->extHeaderOffset == 0)
         {
-            fvOffset += fvLen;
+            fvOffset += step;
             continue;
         }
 
-        if (fvHdr.extHeaderOffset == 0)
+        auto ext = readAt<FvExtHeader>(rom, fvOffset + fv->extHeaderOffset);
+        if (!ext || ext->fvName != fvGuid)
         {
-            fvOffset += fvLen;
+            fvOffset += step;
             continue;
         }
 
-        // Read extended header to check the volume name GUID
-        EfiFvExtHeader extHdr{};
-        if (!readAt(rom, fvOffset + fvHdr.extHeaderOffset, &extHdr,
-                    sizeof(extHdr)))
-        {
-            fvOffset += fvLen;
-            continue;
-        }
-
-        if (!guidEqual(extHdr.fvName, fvGuid))
-        {
-            fvOffset += fvLen;
-            continue;
-        }
-
-        lg2::info("UEFI FV: found matching volume at offset 0x{OFF}", "OFF",
+        lg2::info("UEFI FV: found matching volume at offset {OFF}", "OFF",
                   lg2::hex, fvOffset);
-
-        // Walk FFS file entries starting after the extended header
-        size_t fileOffset =
-            fvOffset + fvHdr.extHeaderOffset + extHdr.extHeaderSize;
-        size_t fvEnd = fvOffset + static_cast<size_t>(fvHdr.fvLength);
-        if (fvEnd > romSize)
+        if (auto data = findFile(
+                rom, fvOffset + fv->extHeaderOffset + ext->extHeaderSize, fvEnd,
+                fileGuid))
         {
-            fvEnd = romSize;
+            return std::move(*data);
         }
 
-        while (fileOffset + sizeof(EfiFfsFileHeader) < fvEnd)
-        {
-            // 8-byte align
-            if ((fileOffset & 0x07) != 0)
-            {
-                fileOffset = (fileOffset & ~0x07UL) + 0x08;
-            }
-
-            EfiFfsFileHeader fileHdr{};
-            if (!readAt(rom, fileOffset, &fileHdr, sizeof(fileHdr)))
-            {
-                break;
-            }
-
-            // End of file list
-            if (guidIsAllFf(fileHdr.name))
-            {
-                break;
-            }
-
-            uint32_t fileSize = ffsFileSize(fileHdr);
-            if (fileSize < sizeof(EfiFfsFileHeader))
-            {
-                break;
-            }
-
-            uint32_t dataSize = fileSize - sizeof(EfiFfsFileHeader);
-            size_t dataOffset = fileOffset + sizeof(EfiFfsFileHeader);
-
-            if (guidEqual(fileHdr.name, fileGuid) &&
-                (fileHdr.attributes & efiFfsLargeFile) == 0)
-            {
-                // Handle section header for FREEFORM files
-                if (fileHdr.type == efiFvFileTypeFreeform &&
-                    dataSize > sizeof(EfiSectionHeader))
-                {
-                    EfiSectionHeader secHdr{};
-                    if (!readAt(rom, dataOffset, &secHdr, sizeof(secHdr)))
-                    {
-                        lg2::error("UEFI FV: section header read failed");
-                        return {};
-                    }
-
-                    if (secHdr.type == efiSectionRaw)
-                    {
-                        dataOffset += sizeof(EfiSectionHeader);
-                        dataSize -= sizeof(EfiSectionHeader);
-                    }
-                    else if (secHdr.type == efiSectionGuidDefined)
-                    {
-                        constexpr uint32_t guidSecHdrSize = 20;
-                        if (dataSize <= guidSecHdrSize)
-                        {
-                            break;
-                        }
-                        dataOffset += guidSecHdrSize;
-                        dataSize -= guidSecHdrSize;
-                    }
-                }
-
-                // Read the file payload
-                std::vector<uint8_t> data(dataSize);
-                if (!readAt(rom, dataOffset, data.data(), data.size()))
-                {
-                    lg2::error("UEFI FV: read failed at offset 0x{OFF}", "OFF",
-                               lg2::hex, dataOffset);
-                    return {};
-                }
-
-                lg2::info("UEFI FV: extracted {SZ} bytes", "SZ", data.size());
-                return data;
-            }
-
-            fileOffset += fileSize;
-        }
-
-        fvOffset += fvLen;
+        fvOffset += step;
     }
 
     return {};

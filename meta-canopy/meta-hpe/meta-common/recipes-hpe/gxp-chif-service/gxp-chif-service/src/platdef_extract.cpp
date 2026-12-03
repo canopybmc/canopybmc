@@ -5,11 +5,15 @@
 // segment-to-bus mappings for the CHIF I2C proxy. The raw blob is
 // extracted from the host BIOS SPI flash via the UEFI FV parser
 // (uefi_fv.hpp), then decompressed and walked for I2CEngine records.
+//
+// The layout is provided by HPE.
 
 #include "platdef_extract.hpp"
 
+#include "flash.hpp"
 #include "uefi_fv.hpp"
 #include "utils.hpp"
+#include "wire.hpp"
 
 #include <zlib.h>
 
@@ -19,13 +23,12 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <exception>
 #include <filesystem>
-#include <fstream>
-#include <ios>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -39,175 +42,241 @@
 namespace chif
 {
 
-static constexpr std::string_view bundleSignature = "$PlatdefBundle1$";
+namespace
+{
 
 using Motherboard = sdbusplus::common::xyz::openbmc_project::inventory::item::
     board::Motherboard;
 
-static constexpr auto inventoryPath = "/xyz/openbmc_project/inventory";
-static constexpr auto productIdProperty = "ProductId";
+constexpr auto inventoryPath = "/xyz/openbmc_project/inventory";
+constexpr auto productIdProperty = "ProductId";
 
-// PlatDef bundle and record structures (from HPE openbmc-chif-svc platdef.h)
-#pragma pack(push, 1)
+constexpr std::string_view bundleSignature = "$PlatdefBundle1$";
 
-struct PlatDefBundleHeader
+// [16 signature][u32 total size][u16 flags][u8 header length / 16]
+// [u8 count][count x u16 platform ID]
+struct BundleHeader
 {
-    std::array<char, 16> signature; // bundleSignature
-    uint32_t totalSize;
-    uint16_t flags;
-    uint8_t headerLength;
-    uint8_t count;
-    // Platform IDs are handled separately.
-};
+    static constexpr size_t wireSize = 24;
 
-struct PlatDefRecordHeader
-{
-    uint8_t type;
-    uint8_t size; // record size in 16-byte units
-    uint16_t recordId;
-    uint16_t flags;
-    uint8_t entityId;
-    uint8_t entityInstance;
-    uint8_t featureIndex;
-    std::array<uint8_t, 3> reserved;
-    uint32_t runtimeData;
-    std::array<char, 16> name;
-};
+    uint32_t totalSize = 0;
+    uint8_t headerLength = 0;
+    uint8_t count = 0;
 
-struct PlatDefTableData
-{
-    PlatDefRecordHeader header;
-    std::array<char, 32> description;
-    uint16_t flags;
-    uint8_t majorVersion;
-    uint8_t minorVersion;
-    uint32_t buildTimestamp;
-    uint32_t recordCount;
-    uint32_t totalSize;
-    std::array<uint8_t, 16> md5Hash;
-    uint32_t compressedSize;
-    uint8_t specialVersion;
-    uint8_t buildVersion;
-    std::array<uint8_t, 10> reserved;
-};
-
-static constexpr uint16_t tableDataFlagZLib = 0x0010;
-
-// I2C mux control: CPLD variant (muxType == 1)
-struct PlatDefI2CMuxCpld
-{
-    uint8_t muxType;
-    uint8_t byte; // CPLD register offset
-    uint8_t initMask;
-    uint8_t selectMask;
-};
-
-// I2C mux control, a 16-byte union in HPE's platdef.h. Only the CPLD variant
-// is used here. Its first byte is the mux type, as in all variants.
-struct PlatDefI2CMux
-{
-    PlatDefI2CMuxCpld cpld;
-    std::array<uint8_t, 12> reserved;
-};
-
-struct PlatDefI2CSegment
-{
-    uint32_t flags;
-    uint8_t speed;
-    uint8_t id; // BIOS segment byte
-    uint8_t parentId;
-    uint8_t gpuRiserNumber;
-    std::array<uint8_t, 8> reserved;
-    PlatDefI2CMux muxControl;
-};
-
-// PlatDefPrimitive is a 16-byte union in HPE's platdef.h
-struct PlatDefPrimitive
-{
-    std::array<uint8_t, 16> rawBytes;
-};
-
-// I2CEngine fixed fields between the record header and the segments array
-struct PlatDefI2CEngineFixed
-{
-    PlatDefPrimitive reset;
-    PlatDefPrimitive alert;
-    uint32_t flags;
-    uint8_t speed;
-    uint8_t id;
-    uint8_t count;
-    std::array<uint8_t, 9> reserved;
-};
-
-#pragma pack(pop)
-
-static_assert(sizeof(PlatDefBundleHeader) == 24,
-              "PlatDefBundleHeader must be 24 bytes");
-static_assert(sizeof(PlatDefRecordHeader) == 32,
-              "PlatDefRecordHeader must be 32 bytes (Gen11 layout)");
-static_assert(sizeof(PlatDefTableData) == 112,
-              "PlatDefTableData must be 112 bytes");
-static_assert(sizeof(PlatDefI2CSegment) == 32,
-              "PlatDefI2CSegment must be 32 bytes");
-static_assert(sizeof(PlatDefI2CMux) == 16, "PlatDefI2CMux must be 16 bytes");
-static_assert(sizeof(PlatDefI2CEngineFixed) == 48,
-              "PlatDefI2CEngineFixed must be 48 bytes");
-
-// Find the MTD device path for a partition by label
-static std::string findMtdByLabel(const std::string& label)
-{
-    const std::filesystem::path mtdBase = "/sys/class/mtd";
-    if (!std::filesystem::exists(mtdBase))
+    static BundleHeader decode(wire::ByteReader& reader)
     {
-        return {};
-    }
+        BundleHeader header;
 
-    for (const auto& entry : std::filesystem::directory_iterator(mtdBase))
+        reader.skip(bundleSignature.size());
+        header.totalSize = reader.u32();
+        reader.skip(2); // flags
+        header.headerLength = reader.u8();
+        header.count = reader.u8();
+        return header;
+    }
+};
+
+constexpr size_t recordHeaderSize = 32;
+constexpr size_t recordUnit = 16;
+
+// [u8 type][u8 size / 16][u16 record ID][28 more header bytes]
+struct RecordHeader
+{
+    uint8_t type = 0;
+    size_t size = 0;
+
+    static RecordHeader decode(wire::ByteReader& r)
     {
-        // Skip read-only mtdNro entries
-        std::string devName = entry.path().filename().string();
-        if (devName.ends_with("ro"))
-        {
-            continue;
-        }
-
-        auto namePath = entry.path() / "name";
-        if (!std::filesystem::exists(namePath))
-        {
-            continue;
-        }
-        std::ifstream nameFile(namePath);
-        if (!nameFile)
-        {
-            continue;
-        }
-        std::string name;
-        std::getline(nameFile, name);
-        if (name == label)
-        {
-            return "/dev/" + entry.path().filename().string();
-        }
+        RecordHeader h;
+        h.type = r.u8();
+        h.size = static_cast<size_t>(r.u8()) * recordUnit;
+        r.skip(recordHeaderSize - 2);
+        return h;
     }
-    return {};
+};
+
+// PlatDefTableData, the first record of a table
+struct TableData
+{
+    static constexpr size_t wireSize = 112;
+    static constexpr uint16_t flagZlib = 0x0010;
+
+    std::string_view description;
+    uint16_t flags = 0;
+    uint8_t majorVersion = 0;
+    uint8_t minorVersion = 0;
+    uint32_t recordCount = 0;
+    uint32_t totalSize = 0;
+    uint32_t compressedSize = 0;
+
+    static TableData decode(wire::ByteReader& reader)
+    {
+        TableData tabData;
+        reader.skip(recordHeaderSize);
+        tabData.description = reader.fixedString(32);
+        tabData.flags = reader.u16();
+        tabData.majorVersion = reader.u8();
+        tabData.minorVersion = reader.u8();
+        reader.skip(4); // build timestamp
+        tabData.recordCount = reader.u32();
+        tabData.totalSize = reader.u32();
+        reader.skip(16); // MD5
+        tabData.compressedSize = reader.u32();
+        reader.skip(12); // special and build version, reserved
+        return tabData;
+    }
+};
+
+constexpr uint8_t recordTypeI2CEngine = 14;
+constexpr uint8_t recordTypeEndOfTable = 255;
+constexpr uint8_t i2cMuxTypeCpld = 1;
+// After the record header: [16 reset primitive][16 alert primitive]
+// [u32 flags][u8 speed][u8 engine ID][u8 segment count][9 reserved]
+constexpr size_t i2cEngineFixedSize = 48;
+constexpr size_t i2cEngineIdOffset = 16 + 16 + 4 + 1;
+constexpr size_t i2cSegmentSize = 32;
+
+// CPLD register base address for mux index 0. Mux N maps to register
+// base + N. Derived from the device tree mux-reg-masks property.
+constexpr uint8_t cpldRegisterBase = 0x84;
+
+// APML firmware volume GUID
+constexpr EfiGuid apmlFvGuid = {
+    0x7EBF5AB8,
+    0x525E,
+    0x417C,
+    {0x9B, 0x6B, 0x5E, 0xF3, 0x67, 0x85, 0x69, 0x54}};
+
+// APML file GUID
+constexpr EfiGuid apmlFileGuid = {
+    0xC5F6001C,
+    0x39B4,
+    0x43DD,
+    {0x9B, 0x9B, 0x68, 0x32, 0xF1, 0xBB, 0x4B, 0xE9}};
+
+bool isBundle(std::span<const uint8_t> blob)
+{
+    return blob.size() >= BundleHeader::wireSize &&
+           std::ranges::equal(blob.first(bundleSignature.size()),
+                              bundleSignature, {}, {},
+                              [](char c) { return static_cast<uint8_t>(c); });
 }
 
-// Locate the PlatDefTableData block that applies to the running platform.
-//
-// A single-platform APML file is just [PlatDefTableData][records...]. A bundled
-// one is a sequence of [PlatDefBundleHeader][PlatDefTableData][records...]
-// blocks, each header listing the platform IDs (CPLD board IDs) it covers and
-// terminated by an end marker, i.e. anything that is not a valid header.
-//
-// Returns the table data of the matching block, or an empty span.
+template <std::integral T>
+std::optional<T> parseNumber(std::string_view s)
+{
+    T value{};
+    auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), value);
+    if (ec != std::errc{} || ptr != s.data() + s.size())
+    {
+        return std::nullopt;
+    }
+    return value;
+}
+
+uint16_t muxKey(uint8_t mux, uint8_t channel)
+{
+    return static_cast<uint16_t>((mux << 8) | channel);
+}
+
+// Scan sysfs for i2cmux channel to bus mappings. The mux devices are named
+// ahb@...:i2cmux@N and have channel-M links to their i2c-B child buses.
+std::unordered_map<uint16_t, int> scanMuxTopology(
+    const std::filesystem::path& root)
+{
+    namespace fs = std::filesystem;
+    std::unordered_map<uint16_t, int> result;
+
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(root, ec))
+    {
+        const std::string name(entry.path().filename().string());
+        const size_t muxPos(name.find("i2cmux@"));
+        if (!name.starts_with("ahb@") || muxPos == std::string::npos)
+        {
+            continue;
+        }
+
+        std::optional<unsigned char> mux =
+            parseNumber<uint8_t>(std::string_view(name).substr(muxPos + 7));
+        if (!mux)
+        {
+            continue;
+        }
+
+        std::error_code chanEc;
+        for (const auto& chan : fs::directory_iterator(entry.path(), chanEc))
+        {
+            const std::string chanName(chan.path().filename().string());
+            if (!chanName.starts_with("channel-"))
+            {
+                continue;
+            }
+
+            std::optional<unsigned char> channel =
+                parseNumber<uint8_t>(std::string_view(chanName).substr(8));
+            std::error_code linkEc;
+
+            const auto target = fs::read_symlink(chan.path(), linkEc);
+            const auto targetName = target.filename().string();
+            if (!channel || linkEc || !targetName.starts_with("i2c-"))
+            {
+                continue;
+            }
+
+            if (auto bus =
+                    parseNumber<int>(std::string_view(targetName).substr(4)))
+            {
+                result[muxKey(*mux, *channel)] = *bus;
+            }
+        }
+    }
+    if (ec)
+    {
+        lg2::warning("I2C mux scan of {PATH} failed: {ERR}", "PATH",
+                     root.string(), "ERR", ec.message());
+    }
+    return result;
+}
+
+void parseI2cEngine(std::span<const uint8_t> record,
+                    std::unordered_map<uint8_t, I2cSegmentMapping>& result)
+{
+    wire::ByteReader r(record);
+    r.skip(recordHeaderSize + i2cEngineIdOffset);
+    const auto engineId = r.u8();
+    const auto count = r.u8();
+    r.skip(i2cEngineFixedSize - i2cEngineIdOffset - 2);
+
+    for (uint8_t i = 0; i < count && r.remaining() >= i2cSegmentSize; i++)
+    {
+        // [u32 flags][u8 speed][u8 ID][u8 parent][u8 GPU riser]
+        // [8 reserved][16 mux control]
+        r.skip(5);
+        const auto segment = r.u8();
+        r.skip(10);
+        const auto muxType = r.u8();
+        const auto cpldByte = r.u8();
+        r.skip(1); // init mask
+        const auto selectMask = r.u8();
+        r.skip(12);
+
+        if (muxType == i2cMuxTypeCpld)
+        {
+            result[segment] = {cpldByte, selectMask};
+            lg2::debug("PlatDef I2C: engine={ENG} seg={SEG} cpld={CPLD} "
+                       "chan={CH}",
+                       "ENG", engineId, "SEG", lg2::hex, segment, "CPLD",
+                       lg2::hex, cpldByte, "CH", selectMask);
+        }
+    }
+}
+
+} // namespace
+
 std::span<const uint8_t> selectPlatDefBundle(std::span<const uint8_t> raw,
                                              std::optional<uint16_t> platformId)
 {
-    auto isBundle = [](std::span<const uint8_t> blob) {
-        return blob.size() >= sizeof(PlatDefBundleHeader) &&
-               std::memcmp(blob.data(), bundleSignature.data(),
-                           bundleSignature.size()) == 0;
-    };
-
     if (!isBundle(raw))
     {
         return raw;
@@ -215,16 +284,17 @@ std::span<const uint8_t> selectPlatDefBundle(std::span<const uint8_t> raw,
 
     for (size_t offset = 0; isBundle(raw.subspan(offset));)
     {
-        PlatDefBundleHeader bundle{};
-        std::memcpy(&bundle, raw.data() + offset, sizeof(bundle));
+        wire::ByteReader reader(raw.subspan(offset));
+        const auto bundle = BundleHeader::decode(reader);
 
-        size_t headerBytes = static_cast<size_t>(bundle.headerLength) * 16;
-        size_t totalSize = bundle.totalSize;
-        size_t bundleSize =
-            sizeof(PlatDefBundleHeader) + bundle.count * sizeof(uint16_t);
+        const size_t headerBytes =
+            static_cast<size_t>(bundle.headerLength) * recordUnit;
+        const size_t totalSize = bundle.totalSize;
+        const size_t idsEnd =
+            BundleHeader::wireSize + bundle.count * sizeof(uint16_t);
 
-        if ((headerBytes < bundleSize) || (totalSize <= headerBytes) ||
-            (offset + totalSize > raw.size()))
+        if (headerBytes < idsEnd || totalSize <= headerBytes ||
+            totalSize > raw.size() - offset)
         {
             lg2::error("PlatDef: malformed bundle header at {OFF} "
                        "(headerLength={HLEN}, count={CNT}, totalSize={TSZ})",
@@ -233,22 +303,26 @@ std::span<const uint8_t> selectPlatDefBundle(std::span<const uint8_t> raw,
             return {};
         }
 
-        std::vector<uint16_t> ids(bundle.count);
-        std::memcpy(ids.data(), raw.data() + offset + sizeof(bundle),
-                    ids.size() * sizeof(uint16_t));
+        bool covers = false;
+        uint16_t first = 0;
+
+        for (uint8_t i = 0; i < bundle.count; i++)
+        {
+            const auto id = reader.u16();
+            first = i == 0 ? id : first;
+            covers = covers || (platformId && id == *platformId);
+        }
 
         // Without a platform ID the only safe choice is a blob that holds
         // a single bundle, built for one platform.
-        bool match =
-            platformId
-                ? std::ranges::find(ids, *platformId) != ids.end()
-                : offset == 0 && !isBundle(raw.subspan(offset + totalSize));
+        const bool match =
+            platformId ? covers
+                       : offset == 0 && !isBundle(raw.subspan(totalSize));
 
         if (match)
         {
             lg2::info("PlatDef: using bundle at {OFF}, first {PID}", "OFF",
-                      lg2::hex, offset, "PID", lg2::hex,
-                      ids.empty() ? 0 : ids.front());
+                      lg2::hex, offset, "PID", lg2::hex, first);
             return raw.subspan(offset + headerBytes, totalSize - headerBytes);
         }
 
@@ -264,96 +338,66 @@ std::span<const uint8_t> selectPlatDefBundle(std::span<const uint8_t> raw,
     {
         lg2::error("PlatDef: multi-platform bundle but no platform ID known");
     }
+
     return {};
 }
 
-// Decompress a PlatDef table data block.
-// Layout: [PlatDefTableData][zlib compressed records...]
-// Returns: [PlatDefTableData header][decompressed records]
-static std::vector<uint8_t> decompressPlatDef(std::span<const uint8_t> raw)
+std::vector<uint8_t> decompressPlatDef(std::span<const uint8_t> table)
 {
-    if (raw.size() < sizeof(PlatDefTableData))
+    wire::ByteReader reader(table);
+    const TableData hdr(TableData::decode(reader));
+
+    if (!reader.ok())
     {
         lg2::error("PlatDef: blob too small for table data header");
         return {};
     }
 
-    PlatDefTableData tableHdr{};
-    std::memcpy(&tableHdr, raw.data(), sizeof(tableHdr));
-
-    std::string_view desc(tableHdr.description.data(),
-                          tableHdr.description.size());
-    if (auto nul = desc.find('\0'); nul != std::string_view::npos)
-    {
-        desc = desc.substr(0, nul);
-    }
-
     lg2::info("PlatDef: table \"{DESC}\" v{MAJ}.{MIN}, "
               "records={CNT}, compressedSize={CSZ}",
-              "DESC", std::string(desc), "MAJ", tableHdr.majorVersion, "MIN",
-              tableHdr.minorVersion, "CNT", tableHdr.recordCount, "CSZ",
-              tableHdr.compressedSize);
+              "DESC", std::string(hdr.description), "MAJ", hdr.majorVersion,
+              "MIN", hdr.minorVersion, "CNT", hdr.recordCount, "CSZ",
+              hdr.compressedSize);
 
-    if ((tableHdr.flags & tableDataFlagZLib) == 0)
+    if ((hdr.flags & TableData::flagZlib) == 0)
     {
         lg2::info("PlatDef: not compressed, returning raw records");
-        return {raw.begin(), raw.end()};
+        return {table.begin(), table.end()};
     }
 
-    // Compressed: zlib data starts after the PlatDefTableData header
-    size_t compOffset = sizeof(PlatDefTableData);
-    if (tableHdr.compressedSize < sizeof(PlatDefTableData))
+    // compressedSize includes the table data header.
+    if (hdr.compressedSize < TableData::wireSize ||
+        hdr.compressedSize > table.size())
     {
         lg2::error("PlatDef: invalid compressedSize {SZ}", "SZ",
-                   tableHdr.compressedSize);
-        return {};
-    }
-    uint32_t compSize = tableHdr.compressedSize - sizeof(PlatDefTableData);
-
-    if (compOffset + compSize > raw.size())
-    {
-        lg2::error("PlatDef: compressed data exceeds blob size");
+                   hdr.compressedSize);
         return {};
     }
 
-    // Decompress into output buffer: [PlatDefTableData][decompressed records]
-    uLong decompSize = tableHdr.totalSize; // uLong: passed by pointer to zlib
-    if (decompSize == 0 || decompSize > 512UL * 1024)
+    const auto compressed = table.subspan(
+        TableData::wireSize, hdr.compressedSize - TableData::wireSize);
+
+    uLongf size = hdr.totalSize;
+    if (size == 0 || size > maxPlatDefSize)
     {
-        decompSize = 256UL * 1024; // fallback cap
+        size = maxPlatDefSize;
     }
-    std::vector<uint8_t> result(sizeof(PlatDefTableData) + decompSize);
+    std::vector<uint8_t> result(TableData::wireSize + size);
+    std::ranges::copy(table.first(TableData::wireSize), result.begin());
 
-    std::memcpy(result.data(), &tableHdr, sizeof(PlatDefTableData));
-
-    int rc = ::uncompress(result.data() + sizeof(PlatDefTableData), &decompSize,
-                          raw.data() + compOffset, compSize);
-
+    const int rc = ::uncompress(result.data() + TableData::wireSize, &size,
+                                compressed.data(), compressed.size());
     if (rc != Z_OK)
     {
         lg2::error("PlatDef: zlib decompress failed, rc={RC}", "RC", rc);
         return {};
     }
 
-    result.resize(sizeof(PlatDefTableData) + decompSize);
-    lg2::info("PlatDef: decompressed {SZ} bytes ({CNT} records)", "SZ",
-              decompSize, "CNT", tableHdr.recordCount);
+    result.resize(TableData::wireSize + size);
+    lg2::info("PlatDef: decompressed {SZ} bytes ({CNT} records)", "SZ", size,
+              "CNT", hdr.recordCount);
     return result;
 }
-
-// APML firmware volume GUID: {7EBF5AB8-525E-417C-9B6B-5EF367856954}
-static constexpr EfiGuid apmlFvGuid = {
-    0x7EBF5AB8,
-    0x525E,
-    0x417C,
-    {0x9B, 0x6B, 0x5E, 0xF3, 0x67, 0x85, 0x69, 0x54}};
-
-// APML file GUID: {C5F6001C-39B4-43DD-9B9B-6832F1BB4BE9}
-static constexpr EfiGuid apmlFileGuid = {
-    0xC5F6001C,
-    0x39B4,
-    0x43DD,
-    {0x9B, 0x9B, 0x68, 0x32, 0xF1, 0xBB, 0x4B, 0xE9}};
 
 std::optional<uint16_t> readPlatformId(sdbusplus::bus_t& bus)
 {
@@ -398,151 +442,89 @@ std::optional<uint16_t> readPlatformId(sdbusplus::bus_t& bus)
     return std::nullopt;
 }
 
-std::vector<uint8_t> extractPlatDef(std::optional<uint16_t> platformId)
+std::vector<uint8_t> extractPlatDef(const FlashReader& rom,
+                                    std::optional<uint16_t> platformId)
 {
-    std::string mtdPath = findMtdByLabel("host-prime");
-    if (mtdPath.empty())
-    {
-        lg2::info("PlatDef: host-prime MTD partition not found");
-        return {};
-    }
-
-    lg2::info("PlatDef: reading from {PATH}", "PATH", mtdPath);
-
-    std::ifstream rom(mtdPath, std::ios::binary | std::ios::ate);
-    if (!rom)
-    {
-        lg2::error("PlatDef: failed to open {PATH}", "PATH", mtdPath);
-        return {};
-    }
-
-    auto pos = rom.tellg();
-    if (pos <= 0)
-    {
-        lg2::error("PlatDef: failed to determine ROM size");
-        return {};
-    }
-    auto romSize = static_cast<size_t>(pos);
-    rom.seekg(0);
-
-    auto raw = extractFfsFile(rom, romSize, apmlFvGuid, apmlFileGuid);
+    auto raw = extractFfsFile(rom, apmlFvGuid, apmlFileGuid);
     if (raw.empty())
     {
         lg2::info("PlatDef: APML firmware volume not found in ROM");
         return {};
     }
 
-    auto tableData = selectPlatDefBundle(raw, platformId);
-    if (tableData.empty())
+    auto table = selectPlatDefBundle(raw, platformId);
+    if (table.empty())
+    {
+        return {};
+    }
+    return decompressPlatDef(table);
+}
+
+std::vector<uint8_t> extractPlatDef(std::optional<uint16_t> platformId)
+{
+    const std::filesystem::path mtd(findMtdDevice(uefiPrimeMtdName));
+    if (mtd.empty())
+    {
+        lg2::info("PlatDef: Primary MTD MTD partition not found");
+        return {};
+    }
+
+    lg2::info("PlatDef: reading from {PATH}", "PATH", mtd.string());
+    auto rom = FileFlash::open(mtd);
+    if (!rom)
     {
         return {};
     }
 
-    return decompressPlatDef(tableData);
+    return extractPlatDef(*rom, platformId);
 }
 
-// ---------------------------------------------------------------------------
-// PlatDef record parser: extracts the I2C segment to CPLD mux mappings
-//
-// Records are walked using hdr.size * 16 as the stride (each record's
-// size field is in units of 16 bytes). We only parse RecordType_I2CEngine
-// (type 14) records; all others are skipped.
-// ---------------------------------------------------------------------------
-
-static constexpr uint8_t recordTypeI2CEngine = 14;
-static constexpr uint8_t recordTypeEndOfTable = 255;
-static constexpr uint8_t i2cMuxTypeCpld = 1;
-
+// Records are walked using the size field (in units of 16 bytes) as the
+// stride. Only I2CEngine records are parsed; all others are skipped.
 std::unordered_map<uint8_t, I2cSegmentMapping> parseI2cSegments(
-    const std::vector<uint8_t>& platDef)
+    std::span<const uint8_t> platDef)
 {
     std::unordered_map<uint8_t, I2cSegmentMapping> result;
 
-    if (platDef.size() < sizeof(PlatDefRecordHeader))
+    // The first record is the table data where the size is included.
+    wire::ByteReader first(platDef);
+    const auto table = RecordHeader::decode(first);
+    if (!first.ok())
     {
         return result;
     }
 
-    // Validate Gen11 record layout: the first record is the table data
-    // header whose stride should match sizeof(PlatDefTableData).
-    PlatDefRecordHeader firstHdr{};
-    std::memcpy(&firstHdr, platDef.data(), sizeof(firstHdr));
-    if (static_cast<size_t>(firstHdr.size) * 16 != sizeof(PlatDefTableData))
+    if (table.size != TableData::wireSize)
     {
         lg2::error("PlatDef: unexpected table record size {SZ} "
                    "(expected {EXP}), layout may not be Gen11",
-                   "SZ", static_cast<size_t>(firstHdr.size) * 16, "EXP",
-                   sizeof(PlatDefTableData));
+                   "SZ", table.size, "EXP", TableData::wireSize);
         return result;
     }
 
-    size_t pos = 0;
-
-    while (pos + sizeof(PlatDefRecordHeader) <= platDef.size())
+    for (size_t pos = 0; platDef.size() - pos >= recordHeaderSize;)
     {
-        PlatDefRecordHeader hdr{};
-        std::memcpy(&hdr, platDef.data() + pos, sizeof(hdr));
-
+        wire::ByteReader reader(platDef.subspan(pos));
+        const RecordHeader hdr(RecordHeader::decode(reader));
         if (hdr.type == recordTypeEndOfTable || hdr.size == 0)
         {
             break;
         }
 
-        size_t recordBytes = static_cast<size_t>(hdr.size) * 16;
-
-        if (pos + recordBytes > platDef.size())
+        if (hdr.size > platDef.size() - pos)
         {
-            lg2::warning("PlatDef: record at 0x{OFF} claims {SZ} bytes, "
+            lg2::warning("PlatDef: record at {OFF} claims {SZ} bytes, "
                          "only {REM} remain",
-                         "OFF", lg2::hex, pos, "SZ", recordBytes, "REM",
+                         "OFF", lg2::hex, pos, "SZ", hdr.size, "REM",
                          platDef.size() - pos);
             break;
         }
 
         if (hdr.type == recordTypeI2CEngine)
         {
-            size_t fixedEnd = pos + sizeof(PlatDefRecordHeader) +
-                              sizeof(PlatDefI2CEngineFixed);
-            if (fixedEnd > platDef.size())
-            {
-                break;
-            }
-
-            PlatDefI2CEngineFixed eng{};
-            std::memcpy(&eng,
-                        platDef.data() + pos + sizeof(PlatDefRecordHeader),
-                        sizeof(eng));
-
-            size_t recordEnd = pos + recordBytes;
-            size_t segStart = fixedEnd;
-
-            for (uint8_t i = 0; i < eng.count; i++)
-            {
-                size_t segOff = segStart + i * sizeof(PlatDefI2CSegment);
-                if (segOff + sizeof(PlatDefI2CSegment) > platDef.size() ||
-                    segOff + sizeof(PlatDefI2CSegment) > recordEnd)
-                {
-                    break;
-                }
-
-                PlatDefI2CSegment seg{};
-                std::memcpy(&seg, platDef.data() + segOff, sizeof(seg));
-
-                if (seg.muxControl.cpld.muxType == i2cMuxTypeCpld)
-                {
-                    result[seg.id] = {seg.muxControl.cpld.byte,
-                                      seg.muxControl.cpld.selectMask};
-
-                    lg2::debug("PlatDef I2C: engine={ENG} seg=0x{SEG} "
-                               "cpld=0x{CPLD} chan={CH}",
-                               "ENG", eng.id, "SEG", lg2::hex, seg.id, "CPLD",
-                               lg2::hex, seg.muxControl.cpld.byte, "CH",
-                               seg.muxControl.cpld.selectMask);
-                }
-            }
+            parseI2cEngine(platDef.subspan(pos, hdr.size), result);
         }
-
-        pos += recordBytes;
+        pos += hdr.size;
     }
 
     lg2::info("PlatDef: parsed {CNT} I2C segment mappings", "CNT",
@@ -550,125 +532,14 @@ std::unordered_map<uint8_t, I2cSegmentMapping> parseI2cSegments(
     return result;
 }
 
-// ---------------------------------------------------------------------------
-// Combine PlatDef segment data with sysfs i2cmux topology to build the
-// final segment to kernel bus mapping.
-//
-// PlatDef maps each segment to a CPLD register and channel value.
-// sysfs maps a mux index and channel number to a kernel bus.
-// Correlation: muxIndex = cpldRegister - cpldRegisterBase
-// ---------------------------------------------------------------------------
-
-// GXP AHB bus path where i2cmux devices appear in sysfs
-static constexpr auto ahbSysfsPath = "/sys/devices/platform/ahb@80000000";
-
-// CPLD register base address for mux index 0. Mux N maps to register
-// base + N. Derived from the device tree mux-reg-masks property.
-static constexpr uint8_t cpldRegisterBase = 0x84;
-
-// Scan sysfs for i2cmux channel to bus mappings.
-// Key: (muxIndex << 8) | channelNumber, valid for channelNumber < 256.
-static std::unordered_map<uint16_t, int> scanMuxTopology()
-{
-    std::unordered_map<uint16_t, int> result;
-    const std::filesystem::path ahbPath = ahbSysfsPath;
-
-    if (!std::filesystem::exists(ahbPath))
-    {
-        return result;
-    }
-
-    try
-    {
-        for (const auto& entry : std::filesystem::directory_iterator(ahbPath))
-        {
-            std::string name = entry.path().filename().string();
-            if (!name.starts_with("ahb@") || !name.contains("i2cmux@"))
-            {
-                continue;
-            }
-
-            auto muxPos = name.find("i2cmux@");
-            unsigned long muxVal = 0;
-            try
-            {
-                muxVal = std::stoul(name.substr(muxPos + 7));
-            }
-            catch (const std::exception&)
-            {
-                continue;
-            }
-            if (muxVal > std::numeric_limits<uint8_t>::max())
-            {
-                continue;
-            }
-            auto muxId = static_cast<uint8_t>(muxVal);
-
-            for (const auto& chanEntry :
-                 std::filesystem::directory_iterator(entry.path()))
-            {
-                std::string chanName = chanEntry.path().filename().string();
-                if (!chanName.starts_with("channel-"))
-                {
-                    continue;
-                }
-
-                unsigned long chanVal = 0;
-                try
-                {
-                    chanVal = std::stoul(chanName.substr(8));
-                }
-                catch (const std::exception&)
-                {
-                    continue;
-                }
-                if (chanVal > std::numeric_limits<uint8_t>::max())
-                {
-                    continue;
-                }
-                auto chanIdx = static_cast<uint8_t>(chanVal);
-
-                std::error_code ec;
-                auto target =
-                    std::filesystem::read_symlink(chanEntry.path(), ec);
-                if (ec)
-                {
-                    continue;
-                }
-
-                std::string targetName = target.filename().string();
-                if (!targetName.starts_with("i2c-"))
-                {
-                    continue;
-                }
-
-                int busNum = 0;
-                try
-                {
-                    busNum = std::stoi(targetName.substr(4));
-                }
-                catch (const std::exception&)
-                {
-                    continue;
-                }
-
-                uint16_t key = (static_cast<uint16_t>(muxId) << 8) | chanIdx;
-                result[key] = busNum;
-            }
-        }
-    }
-    catch (const std::filesystem::filesystem_error& e)
-    {
-        lg2::warning("I2C mux scan failed: {ERR}", "ERR", e.what());
-    }
-
-    return result;
-}
-
+// PlatDef maps each segment to a CPLD register and channel value, sysfs
+// maps a mux index and channel number to a kernel bus. The mux index is
+// the CPLD register minus cpldRegisterBase.
 std::unordered_map<uint8_t, int> buildSegmentBusMap(
-    const std::unordered_map<uint8_t, I2cSegmentMapping>& segments)
+    const std::unordered_map<uint8_t, I2cSegmentMapping>& segments,
+    const std::filesystem::path& muxRoot)
 {
-    auto muxTopology = scanMuxTopology();
+    const auto muxTopology = scanMuxTopology(muxRoot);
     std::unordered_map<uint8_t, int> result;
 
     for (const auto& [segId, mapping] : segments)
@@ -678,26 +549,20 @@ std::unordered_map<uint8_t, int> buildSegmentBusMap(
             continue;
         }
 
-        uint8_t muxIndex = mapping.cpldRegister - cpldRegisterBase;
-        uint16_t key = (static_cast<uint16_t>(muxIndex) << 8) |
-                       mapping.channelValue;
-
-        auto it = muxTopology.find(key);
-        if (it != muxTopology.end())
+        const auto muxIndex =
+            static_cast<uint8_t>(mapping.cpldRegister - cpldRegisterBase);
+        auto it = muxTopology.find(muxKey(muxIndex, mapping.channelValue));
+        if (it == muxTopology.end())
         {
-            result[segId] = it->second;
-            lg2::debug("I2C map: seg=0x{SEG} -> mux={MUX} chan={CH} "
-                       "-> i2c-{BUS}",
-                       "SEG", lg2::hex, segId, "MUX", muxIndex, "CH",
-                       mapping.channelValue, "BUS", it->second);
-        }
-        else
-        {
-            lg2::debug("I2C map: seg=0x{SEG} unresolved "
-                       "(mux={MUX} chan={CH})",
+            lg2::debug("I2C map: seg={SEG} unresolved (mux={MUX} chan={CH})",
                        "SEG", lg2::hex, segId, "MUX", muxIndex, "CH",
                        mapping.channelValue);
+            continue;
         }
+        result[segId] = it->second;
+        lg2::debug("I2C map: seg={SEG} -> mux={MUX} chan={CH} -> i2c-{BUS}",
+                   "SEG", lg2::hex, segId, "MUX", muxIndex, "CH",
+                   mapping.channelValue, "BUS", it->second);
     }
 
     lg2::info("I2C map: resolved {CNT} of {TOTAL} segments to kernel buses",
