@@ -3,9 +3,12 @@
 
 #include "platdef_query.hpp"
 
+#include "wire.hpp"
+
 #include <algorithm>
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <optional>
 #include <span>
 
@@ -17,6 +20,8 @@ namespace
 
 constexpr size_t recordHeaderSize = 32;
 constexpr uint8_t recordTypeEndOfTable = 0xff;
+constexpr size_t entryHeaderSize = 4;
+constexpr size_t dataRequestSize = 6;
 
 struct Record
 {
@@ -25,31 +30,40 @@ struct Record
     std::span<const uint8_t> bytes;
 };
 
+struct DataRequest
+{
+    uint16_t recordId;
+    uint16_t offset;
+    uint16_t length;
+};
+
 std::optional<Record> recordAt(std::span<const uint8_t> platDef, size_t pos)
 {
-    if (pos + recordHeaderSize > platDef.size())
+    if (pos > platDef.size() || platDef.size() - pos < recordHeaderSize)
     {
         return std::nullopt;
     }
 
-    uint8_t type = platDef[pos];
-    size_t size = static_cast<size_t>(platDef[pos + 1]) * 16;
+    wire::ByteReader reader(platDef.subspan(pos));
+    const uint8_t type(reader.u8());
+    const size_t size = static_cast<size_t>(reader.u8()) * 16;
+    const uint16_t id(reader.u16());
+
     if (type == recordTypeEndOfTable || size == 0 ||
-        pos + size > platDef.size())
+        size > platDef.size() - pos)
     {
         return std::nullopt;
     }
 
-    uint16_t id = 0;
-    std::memcpy(&id, platDef.data() + pos + 2, sizeof(id));
     return Record{type, id, platDef.subspan(pos, size)};
 }
 
 template <typename Fn>
+    requires std::predicate<Fn&, const Record&>
 void forEachRecord(std::span<const uint8_t> platDef, Fn fn)
 {
     size_t pos = 0;
-    while (auto rec = recordAt(platDef, pos))
+    while (std::optional<Record> rec = recordAt(platDef, pos))
     {
         if (!fn(*rec))
         {
@@ -73,166 +87,202 @@ std::optional<Record> findRecord(std::span<const uint8_t> platDef, uint16_t id)
     return found;
 }
 
-class ReplyWriter
+DataRequest requestAt(const PlatDefRequest& req, size_t i)
+{
+    wire::ByteReader reader(req.data);
+    reader.skip(i * dataRequestSize);
+
+    DataRequest dataReq{};
+    dataReq.recordId = reader.u16();
+    dataReq.offset = reader.u16();
+    dataReq.length = reader.u16();
+    return dataReq;
+}
+
+class EntryWriter
 {
   public:
-    explicit ReplyWriter(PlatDefPacket& rsp) : rsp(rsp) {}
+    explicit EntryWriter(std::span<uint8_t> data) : writer(data) {}
 
     bool fits(size_t len) const
     {
-        return pos + len <= platDefDataSize;
+        return len <= writer.remaining();
     }
 
     // Append {recordId, offset} and length bytes of the record at offset.
     // Bytes past the end of the record read as zero.
     void append(const Record& rec, uint16_t offset, uint16_t length)
     {
-        put16(rec.id);
-        put16(offset);
-        if (offset < rec.bytes.size())
-        {
-            size_t n = std::min<size_t>(length, rec.bytes.size() - offset);
-            std::memcpy(rsp.data.data() + pos, rec.bytes.data() + offset, n);
-        }
-        pos += length;
+        writer.u16(rec.id).u16(offset);
+        const std::span<const unsigned char> bytes =
+            offset < rec.bytes.size()
+                ? rec.bytes.subspan(offset).first(
+                      std::min<size_t>(length, rec.bytes.size() - offset))
+                : std::span<const uint8_t>{};
+        writer.bytes(bytes).zeros(length - bytes.size());
         count++;
     }
 
-    void finish()
+    PlatDefResult result() const
     {
-        rsp.dataSize = static_cast<uint32_t>(pos);
-        rsp.count = count;
+        return {PlatDefRc::ok, static_cast<uint32_t>(writer.size()), count};
     }
 
   private:
-    void put16(uint16_t v)
-    {
-        std::memcpy(rsp.data.data() + pos, &v, sizeof(v));
-        pos += sizeof(v);
-    }
-
-    PlatDefPacket& rsp;
-    size_t pos = 0;
+    wire::ByteWriter writer;
     uint16_t count = 0;
 };
 
-constexpr size_t entryHeaderSize = 4;
-
-PlatDefDataRequest requestAt(const PlatDefPacket& req, size_t i)
-{
-    PlatDefDataRequest r{};
-    std::memcpy(&r, req.data.data() + i * sizeof(r), sizeof(r));
-    return r;
-}
-
-PlatDefRc downloadSpecific(std::span<const uint8_t> platDef,
-                           const PlatDefPacket& req, PlatDefPacket& rsp)
+PlatDefResult downloadSpecific(std::span<const uint8_t> platDef,
+                               const PlatDefRequest& req,
+                               std::span<uint8_t> data)
 {
     if (req.count == 0 || req.count > platDefMaxRequests)
     {
-        return PlatDefRc::badRequest;
+        return {.rc = PlatDefRc::badRequest};
     }
 
-    ReplyWriter out(rsp);
+    EntryWriter out(data);
     for (size_t i = 0; i < req.count; i++)
     {
-        auto r = requestAt(req, i);
-        auto rec = findRecord(platDef, r.recordId);
+        DataRequest dataReq(requestAt(req, i));
+        std::optional<Record> rec(findRecord(platDef, dataReq.recordId));
         if (!rec)
         {
             continue;
         }
-        if (!out.fits(entryHeaderSize + r.length))
+
+        if (!out.fits(entryHeaderSize + dataReq.length))
         {
-            return PlatDefRc::badRequest;
+            return {.rc = PlatDefRc::badRequest};
         }
-        out.append(*rec, r.offset, r.length);
+
+        out.append(*rec, dataReq.offset, dataReq.length);
     }
-    out.finish();
-    return PlatDefRc::ok;
+    return out.result();
 }
 
-PlatDefRc downloadByType(std::span<const uint8_t> platDef,
-                         const PlatDefPacket& req, PlatDefPacket& rsp)
+PlatDefResult downloadByType(std::span<const uint8_t> platDef,
+                             const PlatDefRequest& req, std::span<uint8_t> data)
 {
     if (req.count > platDefMaxRequests)
     {
-        return PlatDefRc::badRequest;
+        return {.rc = PlatDefRc::badRequest};
     }
 
-    size_t perRecord = 0;
-    for (size_t i = 0; i < req.count; i++)
+    size_t perRecord = entryHeaderSize;
+    if (req.count > 0)
     {
-        perRecord += entryHeaderSize + requestAt(req, i).length;
-    }
-    if (req.count == 0)
-    {
-        perRecord = entryHeaderSize;
+        perRecord = 0;
+        for (size_t i = 0; i < req.count; i++)
+        {
+            perRecord += entryHeaderSize + requestAt(req, i).length;
+        }
     }
 
-    ReplyWriter out(rsp);
+    EntryWriter out(data);
     forEachRecord(platDef, [&](const Record& rec) {
         if (rec.type != req.recordId)
         {
             return true;
         }
+
         if (!out.fits(perRecord))
         {
             return false;
         }
+
         if (req.count == 0)
         {
             out.append(rec, 0, 0);
             return true;
         }
+
         for (size_t i = 0; i < req.count; i++)
         {
-            auto r = requestAt(req, i);
-            out.append(rec, r.offset, r.length);
+            DataRequest dataReq(requestAt(req, i));
+            out.append(rec, dataReq.offset, dataReq.length);
         }
+
         return true;
     });
-    out.finish();
-    return PlatDefRc::ok;
+    return out.result();
 }
 
 } // namespace
 
-void queryPlatDef(std::span<const uint8_t> platDef, const PlatDefPacket& req,
-                  PlatDefPacket& rsp)
+PlatDefRequest PlatDefRequest::decode(std::span<const uint8_t> payload) noexcept
 {
-    std::memset(&rsp, 0, sizeof(rsp));
-    rsp.op = req.op;
-    rsp.flags = req.flags;
-    rsp.dataOffset = req.dataOffset;
-    rsp.timestamp = req.timestamp;
-    rsp.recordId = req.recordId;
+    wire::ByteReader reader(payload);
+    PlatDefRequest req;
 
-    PlatDefRc rc = PlatDefRc::noMoreRecords;
+    reader.skip(sizeof(uint32_t)); // error code
+    req.op = reader.u16();
+    req.flags = reader.u16();
+    reader.skip(sizeof(uint32_t)); // data size
+    req.dataOffset = reader.u32();
+    req.timestamp = reader.u32();
+    req.recordId = reader.u16();
+    req.count = reader.u16();
+
+    if (reader.ok())
+    {
+        const std::span<const uint8_t> rest(reader.rest());
+        req.data = rest.first(std::min(rest.size(), platDefDataSize));
+    }
+
+    return req;
+}
+
+PlatDefResult queryPlatDef(std::span<const uint8_t> platDef,
+                           const PlatDefRequest& req, wire::ByteWriter& writer)
+{
+    const size_t base = writer.size();
+    writer
+        .u32(0) // error code, patched below
+        .u16(req.op)
+        .u16(req.flags)
+        .u32(0) // data size, patched below
+        .u32(req.dataOffset)
+        .u32(req.timestamp)
+        .u16(req.recordId)
+        .u16(0); // count, patched below
+
+    std::span<uint8_t> data(writer.reserve(platDefDataSize));
+    if (!writer.ok())
+    {
+        return {.rc = PlatDefRc::badRequest};
+    }
+
+    PlatDefResult result{.rc = PlatDefRc::noMoreRecords};
     if (req.op == platDefOpDownloadSpecific ||
         req.op == platDefOpDownloadByType)
     {
         if (platDef.empty())
         {
-            rc = PlatDefRc::busy;
+            result.rc = PlatDefRc::busy;
         }
         else if (req.op == platDefOpDownloadSpecific)
         {
-            rc = downloadSpecific(platDef, req, rsp);
+            result = downloadSpecific(platDef, req, data);
         }
         else
         {
-            rc = downloadByType(platDef, req, rsp);
+            result = downloadByType(platDef, req, data);
         }
     }
 
-    if (rc != PlatDefRc::ok)
+    if (result.rc != PlatDefRc::ok)
     {
-        rsp.data.fill(0);
-        rsp.dataSize = 0;
-        rsp.count = 0;
+        result.dataSize = 0;
+        result.count = 0;
     }
-    rsp.errorCode = static_cast<uint32_t>(rc);
+    std::ranges::fill(data.subspan(result.dataSize), uint8_t{0});
+
+    writer.patch(base, static_cast<uint32_t>(result.rc))
+        .patch(base + 8, result.dataSize)
+        .patch(base + 22, result.count);
+    return result;
 }
 
 } // namespace chif

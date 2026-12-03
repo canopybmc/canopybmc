@@ -85,6 +85,11 @@ inline Header parseHeader(std::span<const uint8_t> b)
     return Header::decode(r);
 }
 
+inline uint16_t le16(std::span<const uint8_t> b, size_t off)
+{
+    return uint16_t(b[off]) | (uint16_t(b[off + 1]) << 8);
+}
+
 inline uint32_t le32(std::span<const uint8_t> b, size_t off)
 {
     return uint32_t(b[off]) | (uint32_t(b[off + 1]) << 8) |
