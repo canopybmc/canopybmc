@@ -97,4 +97,7 @@ SRC_URI:append = " \
     file://0090-i2c-gxp-support-SMBus-block-read-I2C_M_RECV_LEN.patch \
     file://0091-ARM-dts-hpe-gxp-add-ncsi-sideband-mux.patch \
     file://0092-i2c-gxp-clear-stray-master-events-and-abort-on-timeo.patch \
+    file://0092-dt-bindings-soc-hpe-add-GXP-POST-code-capture.patch \
+    file://0093-soc-hpe-add-GXP-POST-code-capture-driver.patch \
+    file://0094-ARM-dts-hpe-gxp-add-POST-code-capture-node.patch \
     "
