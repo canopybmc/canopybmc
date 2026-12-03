@@ -59,7 +59,7 @@ class EvStoreObject : public FactoryResetObject
     void reset() override
     {
         lg2::info("EV storage: factory reset requested over D-Bus");
-        if (!evStorage.deleteAll())
+        if (!evStorage.clear())
         {
             throw sdbusplus::error::xyz::openbmc_project::common::
                 InternalFailure();
@@ -177,7 +177,7 @@ int main()
         lg2::warning("No SRAM partition for the EV store, using the file only");
     }
     chif::EvStorage evStorage("/var/lib/chif/evs.dat", evSram);
-    if (evStorage.load() < 0)
+    if (!evStorage.load())
     {
         lg2::warning("EV storage failed to load, starting with empty store");
     }
