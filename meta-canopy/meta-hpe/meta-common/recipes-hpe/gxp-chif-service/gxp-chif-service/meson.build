@@ -88,7 +88,7 @@ executable(
     'src/main.cpp',
     dependencies: [chif_core_dep, cli11_dep],
     install: true,
-    install_dir: get_option('bindir'),
+    install_dir: get_option('libexecdir'),
 )
 
 if get_option('tests').allowed()
