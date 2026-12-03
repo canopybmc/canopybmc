@@ -14,10 +14,12 @@
 #include "smbios_writer.hpp"
 #include "smif_service.hpp"
 #include "sram_regions.hpp"
+#include "trace.hpp"
 
 #include <sys/signalfd.h>
 #include <systemd/sd-event.h>
 
+#include <CLI/CLI.hpp>
 #include <phosphor-logging/lg2.hpp>
 #include <sdbusplus/bus.hpp>
 #include <sdbusplus/server/object.hpp>
@@ -26,17 +28,18 @@
 
 #include <csignal>
 #include <cstdint>
-#include <cstring>
+#include <cstdlib>
 #include <memory>
 #include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
 
 namespace
 {
-constexpr auto chifDevice = "/dev/chif24";
 constexpr auto dbusName = "xyz.openbmc_project.GxpChif";
 constexpr auto evStorePath = "/xyz/openbmc_project/chif/ev_store";
+constexpr auto evFilePath = "/var/lib/chif/evs.dat";
 
 using FactoryResetObject = sdbusplus::server::object_t<
     sdbusplus::server::xyz::openbmc_project::common::FactoryReset>;
@@ -81,25 +84,53 @@ void installPlatDef(chif::SmifService& smif, std::optional<uint16_t> serverId)
     smif.setPlatDef(std::move(platDef));
 }
 
-int onTerminate(sd_event_source* source, const struct signalfd_siginfo* /*si*/,
-                void* /*userdata*/)
+// SIGTERM and SIGINT stop the service, SIGUSR1 toggles the packet trace,
+// SIGUSR2 logs the packet counters.
+int onSignal(sd_event_source* source, const struct signalfd_siginfo* si,
+             void* userdata)
 {
-    sd_event_exit(sd_event_source_get_event(source), 0);
+    auto& stats = *static_cast<chif::PacketStats*>(userdata);
+    switch (si->ssi_signo)
+    {
+        case SIGUSR1:
+            stats.setTrace(!stats.trace());
+            lg2::info("CHIF packet trace {STATE}", "STATE",
+                      stats.trace() ? "on" : "off");
+            break;
+        case SIGUSR2:
+            stats.dump();
+            break;
+        default:
+            lg2::info("Received signal {SIG}, stopping", "SIG", si->ssi_signo);
+            sd_event_exit(sd_event_source_get_event(source), 0);
+            break;
+    }
     return 0;
 }
 
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    std::string device = "/dev/chif24";
+    bool verbose = false;
+
+    CLI::App app{"HPE GXP CHIF service"};
+    app.add_option("-d,--device", device, "CHIF device")->capture_default_str();
+    app.add_flag("-v,--verbose", verbose,
+                 "Log every CHIF packet with a hexdump at debug level");
+    app.footer("SIGUSR1 toggles the packet trace, SIGUSR2 logs the packet "
+               "counters.");
+    CLI11_PARSE(app, argc, argv);
+
     lg2::info("GXP CHIF service starting, version 1.0.0");
 
-    auto channel = chif::DeviceChannel::open(chifDevice);
+    auto channel = chif::DeviceChannel::open(device);
     if (!channel)
     {
-        lg2::error("Failed to open {DEV}: {ERR}", "DEV", chifDevice, "ERR",
+        lg2::error("Failed to open {DEV}: {ERR}", "DEV", device, "ERR",
                    channel.error().message());
-        return 1;
+        return EXIT_FAILURE;
     }
 
     sd_event* event = nullptr;
@@ -107,7 +138,7 @@ int main()
     {
         lg2::error("Failed to create event loop: {ERR}", "ERR",
                    std::generic_category().message(-r));
-        return 1;
+        return EXIT_FAILURE;
     }
 
     auto bus = sdbusplus::bus::new_default();
@@ -122,7 +153,7 @@ int main()
     {
         lg2::warning("No SRAM partition for the EV store, using the file only");
     }
-    chif::EvStorage evStorage("/var/lib/chif/evs.dat", evSram);
+    chif::EvStorage evStorage(evFilePath, evSram);
     if (!evStorage.load())
     {
         lg2::warning("EV storage failed to load, starting with empty store");
@@ -136,6 +167,7 @@ int main()
 
     // Build daemon and register handlers
     chif::ChifDaemon daemon(std::move(*channel));
+    daemon.stats().setTrace(verbose);
     daemon.registerHandler(
         std::make_unique<chif::RomService>(smbiosWriter, &mdrBridge));
     const auto platform = chif::PlatformInfo::read();
@@ -146,11 +178,15 @@ int main()
 
     sigset_t ss;
     sigemptyset(&ss);
-    sigaddset(&ss, SIGTERM);
-    sigaddset(&ss, SIGINT);
+    for (int sig : {SIGTERM, SIGINT, SIGUSR1, SIGUSR2})
+    {
+        sigaddset(&ss, sig);
+    }
     sigprocmask(SIG_BLOCK, &ss, nullptr);
-    sd_event_add_signal(event, nullptr, SIGTERM, onTerminate, nullptr);
-    sd_event_add_signal(event, nullptr, SIGINT, onTerminate, nullptr);
+    for (int sig : {SIGTERM, SIGINT, SIGUSR1, SIGUSR2})
+    {
+        sd_event_add_signal(event, nullptr, sig, onSignal, &daemon.stats());
+    }
 
     // Run the main event loop (blocks until stopped)
     daemon.run(event);
@@ -158,5 +194,5 @@ int main()
     bus.detach_event();
     sd_event_unref(event);
     lg2::info("GXP CHIF service exiting");
-    return 0;
+    return EXIT_SUCCESS;
 }

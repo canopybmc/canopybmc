@@ -155,8 +155,12 @@ HandlerResult SmifService::handle(const Request& req, std::span<uint8_t> reply)
         default:
             // Acknowledge with success, so the host neither retries nor
             // waits for a timeout.
-            lg2::debug("SMIF: no handler for {CMD}, acknowledging", "CMD",
-                       lg2::hex, req.header.command);
+            if (unhandled.insert(req.header.command).second)
+            {
+                lg2::warning("SMIF: command {CMD} is not implemented, "
+                             "acknowledging it",
+                             "CMD", lg2::hex, req.header.command);
+            }
             writer.u32(0);
             break;
     }
