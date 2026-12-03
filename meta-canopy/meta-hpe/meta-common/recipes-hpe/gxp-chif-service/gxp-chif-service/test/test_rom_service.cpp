@@ -96,7 +96,7 @@ TEST_F(RomServiceTest, RecordCommand)
     auto beginReq = makeRequest(romCmdBegin);
     handle(beginReq);
 
-    // Send a record wrapped in HPE blob format
+    // Send one raw record without count or size
     std::vector<uint8_t> rawRecord = {
         0x01,
         0x1B,
@@ -107,8 +107,7 @@ TEST_F(RomServiceTest, RecordCommand)
     rawRecord.push_back(0x00);
     rawRecord.push_back(0x00); // double-null terminator
 
-    auto blob = wrapInBlob({rawRecord});
-    auto req = makeRequest(romCmdRecord, blob, 2);
+    auto req = makeRequest(romCmdRecord, rawRecord, 2);
     int n = handle(req);
 
     // ROM responses are header-only (8 bytes)
@@ -119,7 +118,7 @@ TEST_F(RomServiceTest, RecordCommand)
     EXPECT_EQ(rspHdr.command, romCmdRecord); // no response bit for ROM
     EXPECT_EQ(rspHdr.sequence, 2);
 
-    // Verify data was accumulated (raw record size, not blob size)
+    // Verify the record was accumulated as is
     EXPECT_EQ(writer->dataSize(), rawRecord.size());
 }
 
@@ -144,10 +143,8 @@ TEST_F(RomServiceTest, EndCommandFinalizesFile)
     auto beginReq = makeRequest(romCmdBegin);
     handle(beginReq);
 
-    // Add a record in blob format
     std::vector<uint8_t> rec = {0x01, 0x04, 0x01, 0x00, 0x00, 0x00};
-    auto blob = wrapInBlob({rec});
-    auto recReq = makeRequest(romCmdRecord, blob, 2);
+    auto recReq = makeRequest(romCmdRecord, rec, 2);
     handle(recReq);
 
     // End
@@ -182,8 +179,7 @@ TEST_F(RomServiceTest, FullSequence)
     rec1.push_back(0x00);
     rec1.push_back(0x00);
 
-    auto blob1 = wrapInBlob({rec1});
-    auto recReq1 = makeRequest(romCmdRecord, blob1, 2);
+    auto recReq1 = makeRequest(romCmdRecord, rec1, 2);
     n = handle(recReq1);
     ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
@@ -197,8 +193,7 @@ TEST_F(RomServiceTest, FullSequence)
     rec17.push_back(0x00);
     rec17.push_back(0x00);
 
-    auto blob17 = wrapInBlob({rec17});
-    auto recReq2 = makeRequest(romCmdRecord, blob17, 3);
+    auto recReq2 = makeRequest(romCmdRecord, rec17, 3);
     n = handle(recReq2);
     ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
@@ -223,22 +218,22 @@ TEST_F(RomServiceTest, FullSequence)
     EXPECT_EQ(ep.structureTableMaxSize, rec1.size() + rec17.size());
 }
 
-TEST_F(RomServiceTest, BlobCommand)
+TEST_F(RomServiceTest, MultiCommand)
 {
     // Begin
     auto beginReq = makeRequest(romCmdBegin, {}, 1);
     handle(beginReq);
 
-    // Blob: multiple records in a single blob-formatted payload
+    // Several records in one message, each with its size
     std::vector<uint8_t> r1 = {0x01, 0x04, 0x01, 0x00, 0x00, 0x00};
     std::vector<uint8_t> r4 = {0x04, 0x04, 0x04, 0x00, 0x00, 0x00};
     auto blob = wrapInBlob({r1, r4});
 
-    auto blobReq = makeRequest(romCmdBlob, blob, 2);
+    auto blobReq = makeRequest(romCmdMulti, blob, 2);
     int n = handle(blobReq);
     ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
-    // Verify data size matches raw records (blob wrapper stripped)
+    // Verify data size matches raw records (sizes stripped)
     EXPECT_EQ(writer->dataSize(), r1.size() + r4.size());
 
     // End

@@ -19,14 +19,14 @@ inline constexpr uint16_t romCmdRecord = 0x0004;
 inline constexpr uint16_t romCmdEnd = 0x0005;
 inline constexpr uint16_t romCmdPowerData = 0x0006;
 inline constexpr uint16_t romCmdThermal = 0x0007;
-inline constexpr uint16_t romCmdBlob = 0x000C;
+inline constexpr uint16_t romCmdMulti = 0x000C;
 
 // ROM service handler: processes SMBIOS data from the BIOS.
 //
 // Protocol flow (matching HPE reference behavior):
 //   1. Host sends cmd 0x03 (begin). We clear accumulated records.
-//   2. Host sends cmd 0x04 (record) or 0x0C (blob). Both carry the same
-//      blob format, see SmbiosWriter::addRecord(). We append the records.
+//   2. Host sends cmd 0x04 with one SMBIOS record or cmd 0x0C with several,
+//      see SmbiosWriter::addRecord() and addRecords(). We append them.
 //   3. Host sends cmd 0x05 (end). We write the SMBIOS file and trigger
 //      smbios-mdr.
 //
