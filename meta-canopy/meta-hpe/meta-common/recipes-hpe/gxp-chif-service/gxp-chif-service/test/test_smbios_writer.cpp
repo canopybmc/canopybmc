@@ -81,7 +81,7 @@ class SmbiosWriterTest : public ::testing::Test
     void writeRecords(const std::vector<std::vector<uint8_t>>& records)
     {
         writer->begin();
-        writer->addRecord(wrapInBlob(records));
+        writer->addRecords(wrapInBlob(records));
         ASSERT_TRUE(writer->finalize());
     }
 
@@ -126,7 +126,7 @@ TEST_F(SmbiosWriterTest, SingleRecord)
 {
     auto rec = makeType1Record();
     writer->begin();
-    writer->addRecord(wrapInBlob({rec}));
+    writer->addRecords(wrapInBlob({rec}));
     EXPECT_EQ(writer->dataSize(), rec.size());
     ASSERT_TRUE(writer->finalize());
 
@@ -175,8 +175,8 @@ TEST_F(SmbiosWriterTest, MultipleRecords)
     auto rec1 = makeType1Record();
     auto rec17 = makeType17Record();
     writer->begin();
-    writer->addRecord(wrapInBlob({rec1}));
-    writer->addRecord(wrapInBlob({rec17}));
+    writer->addRecords(wrapInBlob({rec1}));
+    writer->addRecords(wrapInBlob({rec17}));
     EXPECT_EQ(writer->dataSize(), rec1.size() + rec17.size());
     ASSERT_TRUE(writer->finalize());
 
@@ -188,7 +188,7 @@ TEST_F(SmbiosWriterTest, BlobWithSeveralRecords)
     auto rec1 = makeType1Record();
     auto rec17 = makeType17Record();
     writer->begin();
-    writer->addRecord(wrapInBlob({rec1, rec17}));
+    writer->addRecords(wrapInBlob({rec1, rec17}));
     EXPECT_EQ(writer->dataSize(), rec1.size() + rec17.size());
 }
 
@@ -199,12 +199,49 @@ TEST_F(SmbiosWriterTest, TruncatedBlobKeepsCompleteRecords)
     blob.resize(blob.size() - 10);
 
     writer->begin();
-    writer->addRecord(blob);
+    writer->addRecords(blob);
     EXPECT_EQ(writer->dataSize(), rec1.size());
 
     writer->begin();
-    writer->addRecord(std::span(blob).first(3));
+    writer->addRecords(std::span(blob).first(3));
     EXPECT_EQ(writer->dataSize(), 0U);
+}
+
+TEST_F(SmbiosWriterTest, RawRecord)
+{
+    auto rec = makeType1Record();
+    writer->begin();
+    writer->addRecord(rec);
+    EXPECT_EQ(writer->dataSize(), rec.size());
+}
+
+TEST_F(SmbiosWriterTest, MalformedRecordsAreDropped)
+{
+    const std::vector<std::vector<uint8_t>> malformed = {
+        {},
+        {0x01, 0x04, 0x01},                        // shorter than a header
+        {0x01, 0x02, 0x01, 0x00, 0x00, 0x00},      // length below header
+        {0x01, 0x08, 0x01, 0x00, 0x00, 0x00},      // length beyond record
+        {0x01, 0x04, 0x01, 0x00, 'A', 0x00},       // no string terminator
+        {0x01, 0x04, 0x01, 0x00, 0x00, 0x00, 'A'}, // trailing garbage
+    };
+
+    writer->begin();
+    for (const auto& rec : malformed)
+    {
+        writer->addRecord(rec);
+    }
+    writer->addRecords(wrapInBlob(malformed));
+    EXPECT_EQ(writer->dataSize(), 0U);
+}
+
+TEST_F(SmbiosWriterTest, MultiRecordMessageSkipsMalformedRecords)
+{
+    auto rec1 = makeType1Record();
+    auto rec17 = makeType17Record();
+    writer->begin();
+    writer->addRecords(wrapInBlob({rec1, {0x01, 0x02}, rec17}));
+    EXPECT_EQ(writer->dataSize(), rec1.size() + rec17.size());
 }
 
 TEST_F(SmbiosWriterTest, DirectoryVersionIncrements)

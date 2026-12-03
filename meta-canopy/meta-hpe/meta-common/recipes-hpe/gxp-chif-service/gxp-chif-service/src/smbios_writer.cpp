@@ -45,46 +45,66 @@ void SmbiosWriter::begin()
     lg2::info("SMBIOS reception started");
 }
 
-void SmbiosWriter::addRecord(std::span<const uint8_t> blob)
+void SmbiosWriter::addRecord(std::span<const uint8_t> record)
 {
-    wire::ByteReader r(blob);
-    auto count = r.u32();
-    if (!r.ok())
+    // [u8 type][u8 formatted length][u16 handle] ... strings ... "\0\0"
+    constexpr size_t headerSize = 4;
+    const bool wellFormed =
+        record.size() >= headerSize + 2 && record[1] >= headerSize &&
+        record[1] + size_t{2} <= record.size() &&
+        record[record.size() - 2] == 0 && record.back() == 0;
+
+    if (!wellFormed)
     {
-        lg2::warning("SMBIOS blob of {SIZE} bytes is too short", "SIZE",
-                     blob.size());
+        lg2::warning("Dropping a malformed SMBIOS record of {SIZE} bytes",
+                     "SIZE", record.size());
         return;
     }
 
-    if (count > maxRecordsPerBlob)
+    if (records.size() + record.size() > maxSmbiosDataSize)
     {
-        lg2::warning("Blob record count {CNT} exceeds limit {MAX}, capping",
-                     "CNT", count, "MAX", maxRecordsPerBlob);
-        count = maxRecordsPerBlob;
+        lg2::warning("Dropping an SMBIOS record of type {TYPE}, the data "
+                     "would exceed {MAX} bytes",
+                     "TYPE", record[0], "MAX", maxSmbiosDataSize);
+        return;
+    }
+
+    lg2::debug("SMBIOS record of type {TYPE}, {SIZE} bytes", "TYPE", record[0],
+               "SIZE", record.size());
+
+    records.insert(records.end(), record.begin(), record.end());
+}
+
+void SmbiosWriter::addRecords(std::span<const uint8_t> message)
+{
+    wire::ByteReader r(message);
+    auto count = r.u32();
+    if (!r.ok())
+    {
+        lg2::warning("SMBIOS message of {SIZE} bytes is too short", "SIZE",
+                     message.size());
+        return;
+    }
+
+    if (count > maxRecordsPerMessage)
+    {
+        lg2::warning("SMBIOS message claims {CNT} records, reading at most "
+                     "{MAX}",
+                     "CNT", count, "MAX", maxRecordsPerMessage);
+        count = maxRecordsPerMessage;
     }
 
     for (uint32_t i = 0; i < count; i++)
     {
         const auto size = r.u16();
         const auto record = r.bytes(size);
-        if (!r.ok() || size == 0)
+        if (!r.ok())
         {
-            lg2::debug("SMBIOS blob ends after {CNT} of {TOTAL} records", "CNT",
-                       i, "TOTAL", count);
+            lg2::warning("SMBIOS message ends after {CNT} of {TOTAL} records",
+                         "CNT", i, "TOTAL", count);
             break;
         }
-
-        if (records.size() + size > maxSmbiosDataSize)
-        {
-            lg2::warning("SMBIOS data limit reached ({MAX} bytes), "
-                         "discarding further records",
-                         "MAX", maxSmbiosDataSize);
-            break;
-        }
-
-        lg2::debug("SMBIOS record type {TYPE}, {SIZE} bytes", "TYPE", record[0],
-                   "SIZE", size);
-        records.insert(records.end(), record.begin(), record.end());
+        addRecord(record);
     }
 }
 

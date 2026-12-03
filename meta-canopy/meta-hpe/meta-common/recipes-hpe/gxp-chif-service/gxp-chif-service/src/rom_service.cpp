@@ -28,15 +28,10 @@ HandlerResult RomService::handle(const Request& req, std::span<uint8_t> reply)
             writer.begin();
             break;
         case romCmdRecord:
-        case romCmdBlob:
-            if (req.payload.empty())
-            {
-                lg2::warning("ROM: empty record received");
-                break;
-            }
-            lg2::debug("ROM: {BYTES} bytes of SMBIOS records", "BYTES",
-                       req.payload.size());
             writer.addRecord(req.payload);
+            break;
+        case romCmdMulti:
+            writer.addRecords(req.payload);
             break;
         case romCmdEnd:
             handleEnd();
