@@ -32,6 +32,7 @@ tests = [
     'rom_service',
     'smbios_writer',
     'sram_regions',
+    'trace',
     'wire',
 ]
 

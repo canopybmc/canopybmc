@@ -9,6 +9,7 @@
 #include <sdbusplus/bus.hpp>
 
 #include <cstdint>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -157,6 +158,8 @@ class SmifService : public ServiceHandler
     std::string netInterface;
     std::string boardSerial;
     std::string productId;
+    // Commands without a handler that were warned about already
+    std::set<uint16_t> unhandled;
 };
 
 } // namespace chif
