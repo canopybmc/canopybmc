@@ -142,8 +142,8 @@ TEST_F(SmbiosWriterTest, MdrHeaderFields)
 
     EXPECT_EQ(mdr.dirVer, 1U); // first finalize
     EXPECT_EQ(mdr.mdrType, 2U);
-    EXPECT_GT(mdr.timestamp, 0U);
-    EXPECT_EQ(mdr.dataSize,
+    EXPECT_GT(auto{mdr.timestamp}, 0U);
+    EXPECT_EQ(auto{mdr.dataSize},
               static_cast<uint32_t>(sizeof(Smbios3EntryPoint) + rec.size()));
 }
 
@@ -179,7 +179,8 @@ TEST_F(SmbiosWriterTest, Smbios3EntryPointAnchor)
     EXPECT_EQ(ep.entryPointRevision, 0x01);
 
     // Structure table max size = record data size
-    EXPECT_EQ(ep.structureTableMaxSize, static_cast<uint32_t>(rec.size()));
+    EXPECT_EQ(auto{ep.structureTableMaxSize},
+              static_cast<uint32_t>(rec.size()));
 }
 
 TEST_F(SmbiosWriterTest, Smbios3Checksum)

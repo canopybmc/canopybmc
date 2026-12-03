@@ -3,6 +3,7 @@
 
 #include "platdef_query.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -26,7 +27,7 @@ void addRecord(std::vector<uint8_t>& blob, uint8_t type, uint16_t id,
     blob[pos] = type;
     blob[pos + 1] = static_cast<uint8_t>(size / 16);
     std::memcpy(&blob[pos + 2], &id, sizeof(id));
-    std::memcpy(&blob[pos + 0x40], dataAt0x40.data(), dataAt0x40.size());
+    std::ranges::copy(dataAt0x40, blob.begin() + pos + 0x40);
 }
 
 std::vector<uint8_t> makePlatDef()
