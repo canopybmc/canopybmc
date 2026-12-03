@@ -130,7 +130,7 @@ class SmifService : public ServiceHandler
     }
 
     void setSegmentBusMap(std::unordered_map<uint8_t, int> segmentBusMap);
-    void setPlatDef(std::vector<uint8_t> platDef);
+    void setPlatDef(std::vector<uint8_t> table);
 
   private:
     // EV command handlers
@@ -184,13 +184,13 @@ class SmifService : public ServiceHandler
                                    std::span<uint8_t> response,
                                    const EvEntry& ev);
 
-    sdbusplus::bus_t* bus_;
-    EvStorage* evStorage_;
-    std::unordered_map<uint8_t, int> segmentToBus_;
-    std::vector<uint8_t> platDef_;
-    std::string netInterface_;
-    std::string boardSerial_;
-    std::string productId_;
+    sdbusplus::bus_t* bus;
+    EvStorage* evStorage;
+    std::unordered_map<uint8_t, int> segmentToBus;
+    std::vector<uint8_t> platDef;
+    std::string netInterface;
+    std::string boardSerial;
+    std::string productId;
 };
 
 } // namespace chif

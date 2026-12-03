@@ -53,13 +53,13 @@ class EvStoreObject : public FactoryResetObject
 {
   public:
     EvStoreObject(sdbusplus::bus_t& bus, chif::EvStorage& evStorage) :
-        FactoryResetObject(bus, evStorePath), evStorage_(evStorage)
+        FactoryResetObject(bus, evStorePath), evStorage(evStorage)
     {}
 
     void reset() override
     {
         lg2::info("EV storage: factory reset requested over D-Bus");
-        if (!evStorage_.deleteAll())
+        if (!evStorage.deleteAll())
         {
             throw sdbusplus::error::xyz::openbmc_project::common::
                 InternalFailure();
@@ -67,7 +67,7 @@ class EvStoreObject : public FactoryResetObject
     }
 
   private:
-    chif::EvStorage& evStorage_;
+    chif::EvStorage& evStorage;
 };
 
 std::vector<uint8_t> loadPlatDef(sdbusplus::bus_t& bus)
@@ -108,13 +108,13 @@ int onTerminate(sd_event_source* source, const struct signalfd_siginfo* /*si*/,
 class DeviceChannel : public chif::Channel
 {
   public:
-    explicit DeviceChannel(int fd) : fd_(fd) {}
+    explicit DeviceChannel(int fd) : fd(fd) {}
 
     ~DeviceChannel() override
     {
-        if (fd_ >= 0)
+        if (fd >= 0)
         {
-            close(fd_);
+            close(fd);
         }
     }
 
@@ -123,21 +123,21 @@ class DeviceChannel : public chif::Channel
 
     ssize_t read(std::span<uint8_t> buf) override
     {
-        return ::read(fd_, buf.data(), buf.size());
+        return ::read(fd, buf.data(), buf.size());
     }
 
     ssize_t write(std::span<const uint8_t> buf) override
     {
-        return ::write(fd_, buf.data(), buf.size());
+        return ::write(fd, buf.data(), buf.size());
     }
 
     int pollFd() const override
     {
-        return fd_;
+        return fd;
     }
 
   private:
-    int fd_;
+    int fd;
 };
 
 } // namespace

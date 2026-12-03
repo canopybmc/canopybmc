@@ -25,18 +25,18 @@ class SmbiosWriterTest : public ::testing::Test
     void SetUp() override
     {
         // Use a temporary directory for test output
-        testDir_ = std::filesystem::temp_directory_path() / "chif_test_smbios";
-        std::filesystem::create_directories(testDir_);
-        writer_ = std::make_unique<SmbiosWriter>(testDir_);
+        testDir = std::filesystem::temp_directory_path() / "chif_test_smbios";
+        std::filesystem::create_directories(testDir);
+        writer = std::make_unique<SmbiosWriter>(testDir);
     }
 
     void TearDown() override
     {
-        std::filesystem::remove_all(testDir_);
+        std::filesystem::remove_all(testDir);
     }
 
-    std::filesystem::path testDir_;
-    std::unique_ptr<SmbiosWriter> writer_;
+    std::filesystem::path testDir;
+    std::unique_ptr<SmbiosWriter> writer;
 
     // Create a minimal SMBIOS Type 1 record (System Information)
     // with proper double-null terminator
@@ -100,23 +100,23 @@ class SmbiosWriterTest : public ::testing::Test
 
 TEST_F(SmbiosWriterTest, EmptyFinalize)
 {
-    writer_->begin();
+    writer->begin();
     // Finalize with no records should fail
-    EXPECT_FALSE(writer_->finalize());
+    EXPECT_FALSE(writer->finalize());
 }
 
 TEST_F(SmbiosWriterTest, SingleRecord)
 {
-    writer_->begin();
+    writer->begin();
     auto rec = makeType1Record();
     auto blob = wrapInBlob({rec});
-    writer_->addRecord(blob);
-    EXPECT_EQ(writer_->dataSize(), rec.size());
+    writer->addRecord(blob);
+    EXPECT_EQ(writer->dataSize(), rec.size());
 
-    ASSERT_TRUE(writer_->finalize());
+    ASSERT_TRUE(writer->finalize());
 
     // Verify the output file exists
-    auto path = writer_->outputPath();
+    auto path = writer->outputPath();
     ASSERT_TRUE(std::filesystem::exists(path));
 
     // Read back the file
@@ -131,13 +131,13 @@ TEST_F(SmbiosWriterTest, SingleRecord)
 
 TEST_F(SmbiosWriterTest, MdrHeaderFields)
 {
-    writer_->begin();
+    writer->begin();
     auto rec = makeType1Record();
     auto blob = wrapInBlob({rec});
-    writer_->addRecord(blob);
-    ASSERT_TRUE(writer_->finalize());
+    writer->addRecord(blob);
+    ASSERT_TRUE(writer->finalize());
 
-    std::ifstream in(writer_->outputPath(), std::ios::binary);
+    std::ifstream in(writer->outputPath(), std::ios::binary);
     auto mdr = test::readValue<MdrHeader>(in);
 
     EXPECT_EQ(mdr.dirVer, 1U); // first finalize
@@ -149,13 +149,13 @@ TEST_F(SmbiosWriterTest, MdrHeaderFields)
 
 TEST_F(SmbiosWriterTest, Smbios3EntryPointAnchor)
 {
-    writer_->begin();
+    writer->begin();
     auto rec = makeType1Record();
     auto blob = wrapInBlob({rec});
-    writer_->addRecord(blob);
-    ASSERT_TRUE(writer_->finalize());
+    writer->addRecord(blob);
+    ASSERT_TRUE(writer->finalize());
 
-    std::ifstream in(writer_->outputPath(), std::ios::binary);
+    std::ifstream in(writer->outputPath(), std::ios::binary);
     // Skip MDR header
     in.seekg(sizeof(MdrHeader));
 
@@ -184,12 +184,12 @@ TEST_F(SmbiosWriterTest, Smbios3EntryPointAnchor)
 
 TEST_F(SmbiosWriterTest, Smbios3Checksum)
 {
-    writer_->begin();
+    writer->begin();
     auto blob = wrapInBlob({makeType1Record()});
-    writer_->addRecord(blob);
-    ASSERT_TRUE(writer_->finalize());
+    writer->addRecord(blob);
+    ASSERT_TRUE(writer->finalize());
 
-    std::ifstream in(writer_->outputPath(), std::ios::binary);
+    std::ifstream in(writer->outputPath(), std::ios::binary);
     in.seekg(sizeof(MdrHeader));
 
     auto ep = test::readValue<Smbios3EntryPoint>(in);
@@ -206,18 +206,18 @@ TEST_F(SmbiosWriterTest, Smbios3Checksum)
 
 TEST_F(SmbiosWriterTest, MultipleRecords)
 {
-    writer_->begin();
+    writer->begin();
     auto rec1 = makeType1Record();
     auto rec17 = makeType17Record();
     auto blob1 = wrapInBlob({rec1});
     auto blob17 = wrapInBlob({rec17});
-    writer_->addRecord(blob1);
-    writer_->addRecord(blob17);
+    writer->addRecord(blob1);
+    writer->addRecord(blob17);
 
-    EXPECT_EQ(writer_->dataSize(), rec1.size() + rec17.size());
-    ASSERT_TRUE(writer_->finalize());
+    EXPECT_EQ(writer->dataSize(), rec1.size() + rec17.size());
+    ASSERT_TRUE(writer->finalize());
 
-    std::ifstream in(writer_->outputPath(), std::ios::binary);
+    std::ifstream in(writer->outputPath(), std::ios::binary);
     std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
                               std::istreambuf_iterator<char>());
 
@@ -229,22 +229,22 @@ TEST_F(SmbiosWriterTest, MultipleRecords)
 TEST_F(SmbiosWriterTest, DirectoryVersionIncrements)
 {
     // First write
-    writer_->begin();
+    writer->begin();
     auto blob1 = wrapInBlob({makeType1Record()});
-    writer_->addRecord(blob1);
-    ASSERT_TRUE(writer_->finalize());
+    writer->addRecord(blob1);
+    ASSERT_TRUE(writer->finalize());
 
-    std::ifstream in1(writer_->outputPath(), std::ios::binary);
+    std::ifstream in1(writer->outputPath(), std::ios::binary);
     auto mdr1 = test::readValue<MdrHeader>(in1);
     in1.close();
 
     // Second write
-    writer_->begin();
+    writer->begin();
     auto blob2 = wrapInBlob({makeType17Record()});
-    writer_->addRecord(blob2);
-    ASSERT_TRUE(writer_->finalize());
+    writer->addRecord(blob2);
+    ASSERT_TRUE(writer->finalize());
 
-    std::ifstream in2(writer_->outputPath(), std::ios::binary);
+    std::ifstream in2(writer->outputPath(), std::ios::binary);
     auto mdr2 = test::readValue<MdrHeader>(in2);
 
     EXPECT_EQ(mdr2.dirVer, mdr1.dirVer + 1);
@@ -252,28 +252,28 @@ TEST_F(SmbiosWriterTest, DirectoryVersionIncrements)
 
 TEST_F(SmbiosWriterTest, AtomicWrite)
 {
-    writer_->begin();
+    writer->begin();
     auto blob = wrapInBlob({makeType1Record()});
-    writer_->addRecord(blob);
-    ASSERT_TRUE(writer_->finalize());
+    writer->addRecord(blob);
+    ASSERT_TRUE(writer->finalize());
 
     // The temp file should not exist after finalize
-    auto tempPath = testDir_ / "smbios_temp";
+    auto tempPath = testDir / "smbios_temp";
     EXPECT_FALSE(std::filesystem::exists(tempPath));
 
     // The final file should exist
-    EXPECT_TRUE(std::filesystem::exists(writer_->outputPath()));
+    EXPECT_TRUE(std::filesystem::exists(writer->outputPath()));
 }
 
 TEST_F(SmbiosWriterTest, RecordDataPreserved)
 {
-    writer_->begin();
+    writer->begin();
     auto rec = makeType1Record();
     auto blob = wrapInBlob({rec});
-    writer_->addRecord(blob);
-    ASSERT_TRUE(writer_->finalize());
+    writer->addRecord(blob);
+    ASSERT_TRUE(writer->finalize());
 
-    std::ifstream in(writer_->outputPath(), std::ios::binary);
+    std::ifstream in(writer->outputPath(), std::ios::binary);
 
     // Skip MDR header + EP
     in.seekg(sizeof(MdrHeader) + sizeof(Smbios3EntryPoint));

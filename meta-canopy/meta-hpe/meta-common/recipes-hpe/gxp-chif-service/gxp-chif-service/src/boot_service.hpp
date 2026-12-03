@@ -76,12 +76,12 @@ class BootService
     Modes getBootMode(const std::string& path);
     bool getOneTimeEnabled();
 
-    sdbusplus::bus_t& bus_;
-    EvStorage& evStorage_;
-    std::vector<sdbusplus::bus::match_t> matches_;
+    sdbusplus::bus_t& bus;
+    EvStorage& evStorage;
+    std::vector<sdbusplus::bus::match_t> matches;
     // Set while BootService itself mutates the EV store, so its own writes are
     // not misread as a host-side consumption in onEvChanged().
-    bool applyingOverride_ = false;
+    bool applyingOverride = false;
 };
 
 } // namespace chif

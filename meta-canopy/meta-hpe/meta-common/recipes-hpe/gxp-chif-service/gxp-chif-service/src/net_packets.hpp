@@ -30,22 +30,22 @@ struct IodIntf
 {
     uint32_t settings;
     uint32_t status;
-    uint32_t dhcp_options;
-    uint32_t dhcp_status;
+    uint32_t dhcpOptions;
+    uint32_t dhcpStatus;
     uint32_t ipaddr;
-    uint32_t ip_mask;
-    uint32_t gateway_ip;
-    std::array<uint32_t, 2> wins_ip;
-    std::array<uint32_t, 3> dns_ip;
-    std::array<uint32_t, 2> ntp_ip;
+    uint32_t ipMask;
+    uint32_t gatewayIp;
+    std::array<uint32_t, 2> winsIp;
+    std::array<uint32_t, 3> dnsIp;
+    std::array<uint32_t, 2> ntpIp;
     std::array<IodRoute, 3> route;
-    uint16_t vlan_id;
-    uint16_t QoS;
-    std::array<char, 63> host_name;
-    std::array<char, 193> domain_name;
-    std::array<uint8_t, 64> dhcp_params;
-    uint8_t dhcp_clientid_len;
-    std::array<uint8_t, 16> dhcp_clientid_value;
+    uint16_t vlanId;
+    uint16_t qos;
+    std::array<char, 63> hostName;
+    std::array<char, 193> domainName;
+    std::array<uint8_t, 64> dhcpParams;
+    uint8_t dhcpClientidLen;
+    std::array<uint8_t, 16> dhcpClientidValue;
     std::array<uint8_t, 75> reserved;
     uint32_t kernel;
 } __attribute__((packed));
@@ -60,10 +60,10 @@ struct IodCfg
     uint32_t sequence;
     uint32_t settings;
     uint8_t physel;
-    uint8_t sideband_sel;
+    uint8_t sidebandSel;
     uint8_t channel;
     uint8_t package;
-    uint8_t hidden_port;
+    uint8_t hiddenPort;
     std::array<uint8_t, 999> reserved;
     std::array<IodIntf, 2> iface;
 } __attribute__((packed));
@@ -85,27 +85,27 @@ struct NicRoute
 struct Pkt8063
 {
     uint32_t errorCode;
-    uint32_t nic_settings;
-    uint32_t nic_status;
-    uint32_t nic_ipaddr;
-    uint32_t nic_ip_mask;
-    std::array<uint8_t, 6> nic_mac_addr;
-    uint32_t nic_gateway_ip;
+    uint32_t nicSettings;
+    uint32_t nicStatus;
+    uint32_t nicIpaddr;
+    uint32_t nicIpMask;
+    std::array<uint8_t, 6> nicMacAddr;
+    uint32_t nicGatewayIp;
     // These are not 4-byte aligned, and std::array would access them through
     // misaligned uint32_t references.
     // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays)
-    uint32_t nic_wins_ip[2];
-    uint32_t nic_dns_ip[3];
+    uint32_t nicWinsIp[2];
+    uint32_t nicDnsIp[3];
     // NOLINTEND(cppcoreguidelines-avoid-c-arrays)
-    uint32_t dhcp_server_ip_address;
-    uint32_t dhcp_options;
-    uint32_t dhcp_status;
-    uint32_t front_nic_ipaddr;
-    uint32_t front_nic_ip_mask;
-    uint32_t front_settings;
+    uint32_t dhcpServerIpAddress;
+    uint32_t dhcpOptions;
+    uint32_t dhcpStatus;
+    uint32_t frontNicIpaddr;
+    uint32_t frontNicIpMask;
+    uint32_t frontSettings;
     std::array<NicRoute, 3> route;
-    std::array<char, 50> nic_name;
-    std::array<char, 128> nic_domain_name;
+    std::array<char, 50> nicName;
+    std::array<char, 128> nicDomainName;
 } __attribute__((packed));
 
 inline constexpr uint32_t nicSettingsDefault = 0x3;
@@ -136,7 +136,7 @@ struct Pkt8120
     V6Addr gate2;
     V6Addr dest3;
     V6Addr gate3;
-    uint8_t post_disp_cfg;
+    uint8_t postDispCfg;
     std::array<uint8_t, 31> reserved2;
 } __attribute__((packed));
 

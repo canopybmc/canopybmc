@@ -47,8 +47,8 @@ class RomService : public ServiceHandler
     }
 
   private:
-    SmbiosWriter& writer_;
-    MdrBridge* mdrBridge_;
+    SmbiosWriter& writer;
+    MdrBridge* mdrBridge;
 
     int handleBegin(const ChifPktHeader& reqHdr, std::span<uint8_t> response);
 
