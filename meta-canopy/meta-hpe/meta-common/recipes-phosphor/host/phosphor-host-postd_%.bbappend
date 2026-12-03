@@ -1,0 +1,2 @@
+SNOOP_DEVICE = "postcode"
+POST_CODE_BYTES = "2"

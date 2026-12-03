@@ -44,6 +44,8 @@ RDEPENDS:${PN}-system = " \
         entity-manager \
         fru-synthesizer \
         gxp-chif-service \
+        phosphor-host-postd \
+        phosphor-post-code-manager \
         phosphor-virtual-sensor \
         platform-init \
         smbios-mdr \
