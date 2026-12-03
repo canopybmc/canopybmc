@@ -99,7 +99,7 @@ static_assert(wire::Encodable<Smbios3EntryPoint> &&
 
 // Safety limits for host-provided data
 inline constexpr size_t maxSmbiosDataSize = size_t{1024} * 1024; // 1 MiB
-inline constexpr uint32_t maxRecordsPerBlob = 1000;
+inline constexpr uint32_t maxRecordsPerMessage = 1000;
 
 // Accumulates SMBIOS records and writes the final smbios2 file
 // with MDR header + SMBIOS 3.0 Entry Point + raw records.
@@ -112,10 +112,12 @@ class SmbiosWriter
     // Begin a new SMBIOS session and clear any accumulated records.
     void begin();
 
-    // Append the SMBIOS records of a ROM blob:
+    // Append one SMBIOS record.
+    void addRecord(std::span<const uint8_t> record);
+
+    // Append the SMBIOS records of a ROM multi-record message:
     //   [u32 count] count x ([u16 size][record of size bytes])
-    // Each record includes its formatted area and string set.
-    void addRecord(std::span<const uint8_t> blob);
+    void addRecords(std::span<const uint8_t> message);
 
     // Finalize: construct the SMBIOS 3.0 EP and MDR header, and write the
     // smbios2 file atomically. Returns true on success.
