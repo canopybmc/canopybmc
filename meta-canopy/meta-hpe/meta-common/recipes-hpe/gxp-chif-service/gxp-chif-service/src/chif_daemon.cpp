@@ -2,150 +2,150 @@
 // Copyright (C) 2026 9elements GmbH
 #include "chif_daemon.hpp"
 
-#include "packet.hpp"
+#include "channel.hpp"
+#include "protocol.hpp"
+#include "wire.hpp"
 
 #include <systemd/sd-event.h>
 
 #include <phosphor-logging/lg2.hpp>
 
-#include <cerrno>
+#include <algorithm>
 #include <cstdint>
-#include <cstring>
 #include <memory>
+#include <optional>
 #include <span>
+#include <system_error>
 #include <utility>
 
 namespace chif
 {
+
 ChifDaemon::ChifDaemon(std::unique_ptr<Channel> channel) :
     channel(std::move(channel))
 {}
 
-void ChifDaemon::registerHandler(std::unique_ptr<ServiceHandler> handler)
+ChifDaemon::~ChifDaemon()
 {
-    uint8_t id = handler->serviceId();
-    handlers[id] = std::move(handler);
+    sd_event_source_disable_unref(ioSource);
 }
 
-void ChifDaemon::run(sd_event* loop)
+void ChifDaemon::registerHandler(std::unique_ptr<ServiceHandler> handler)
 {
-    event = loop;
+    std::erase_if(handlers, [&](const auto& h) {
+        return h->serviceId() == handler->serviceId();
+    });
+    handlers.push_back(std::move(handler));
+}
 
-    int fd = channel->pollFd();
+ServiceHandler* ChifDaemon::findHandler(uint8_t serviceId) const
+{
+    auto it = std::ranges::find(handlers, serviceId, [](const auto& h) {
+        return h->serviceId();
+    });
+    return it == handlers.end() ? nullptr : it->get();
+}
+
+std::optional<std::span<const uint8_t>> ChifDaemon::process(
+    std::span<const uint8_t> request)
+{
+    auto req = parseRequest(request);
+    if (!req)
+    {
+        lg2::warning("CHIF: dropping short packet of {SIZE} bytes", "SIZE",
+                     request.size());
+        return std::nullopt;
+    }
+    const auto& hdr = req->header;
+
+    lg2::debug("CHIF RX: svc={SVC} cmd={CMD} seq={SEQ} size={SZ}", "SVC",
+               lg2::hex, hdr.serviceId, "CMD", lg2::hex, hdr.command, "SEQ",
+               hdr.sequence, "SZ", request.size());
+
+    auto* handler = findHandler(hdr.serviceId);
+    if (handler == nullptr)
+    {
+        lg2::warning("CHIF: dropping svc={SVC} cmd={CMD}: {ERR}", "SVC",
+                     lg2::hex, hdr.serviceId, "CMD", lg2::hex, hdr.command,
+                     "ERR", toString(Error::noHandler));
+        return std::nullopt;
+    }
+
+    auto size = handler->handle(*req, tx);
+    if (!size)
+    {
+        lg2::warning("CHIF {SERVICE}: dropping cmd={CMD}: {ERR}", "SERVICE",
+                     handler->name(), "CMD", lg2::hex, hdr.command, "ERR",
+                     toString(size.error()));
+        return std::nullopt;
+    }
+
+    auto reply = std::span<const uint8_t>(tx).first(*size);
+    wire::ByteReader r(reply);
+    const auto rsp = Header::decode(r);
+    lg2::debug("CHIF TX: svc={SVC} cmd={CMD} seq={SEQ} size={SZ}", "SVC",
+               lg2::hex, rsp.serviceId, "CMD", lg2::hex, rsp.command, "SEQ",
+               rsp.sequence, "SZ", reply.size());
+    return reply;
+}
+
+bool ChifDaemon::pump()
+{
+    auto n = channel->read(rx);
+    if (!n)
+    {
+        if (n.error() != std::errc::resource_unavailable_try_again)
+        {
+            lg2::error("CHIF read failed: {ERR}", "ERR", n.error().message());
+        }
+        return false;
+    }
+    if (*n == 0)
+    {
+        return false;
+    }
+
+    auto reply = process(std::span<const uint8_t>(rx).first(*n));
+    if (!reply)
+    {
+        return true;
+    }
+
+    if (auto sent = channel->write(*reply); !sent)
+    {
+        lg2::error("CHIF TX failed: {ERR}", "ERR", sent.error().message());
+    }
+    return true;
+}
+
+void ChifDaemon::run(sd_event* event)
+{
+    const int fd = channel->pollFd();
     if (fd < 0)
     {
-        lg2::error("CHIF channel is not pollable; cannot run event loop");
+        lg2::error("CHIF channel is not pollable! Cannot continue");
         return;
     }
 
-    int r = sd_event_add_io(event, &ioSource, fd, EPOLLIN,
-                            &ChifDaemon::onChannelIo, this);
-    if (r < 0)
+    if (int r = sd_event_add_io(event, &ioSource, fd, EPOLLIN,
+                                &ChifDaemon::onChannelIo, this);
+        r < 0)
     {
         lg2::error("Failed to register CHIF io source: {ERR}", "ERR",
-                   strerror(-r));
+                   std::generic_category().message(-r));
         return;
     }
 
     lg2::info("CHIF daemon starting");
     sd_event_loop(event);
     lg2::info("CHIF daemon stopped");
-
-    sd_event_source_unref(ioSource);
-    ioSource = nullptr;
-}
-
-void ChifDaemon::stop()
-{
-    if (event != nullptr)
-    {
-        sd_event_exit(event, 0);
-    }
 }
 
 int ChifDaemon::onChannelIo(sd_event_source* /*source*/, int /*fd*/,
                             uint32_t /*revents*/, void* userdata)
 {
-    static_cast<ChifDaemon*>(userdata)->processOnce();
+    static_cast<ChifDaemon*>(userdata)->pump();
     return 0;
-}
-
-void ChifDaemon::processOnce()
-{
-    auto n = channel->read(recvBuf);
-    if (n <= 0)
-    {
-        int savedErrno = errno;
-        // ERINTR/EAGAIN expected on signal delivery or when no data was
-        // received yet.
-        if (n < 0 && savedErrno != EINTR && savedErrno != EAGAIN)
-        {
-            lg2::error("CHIF read failed: {ERR}", "ERR", strerror(savedErrno));
-        }
-        return;
-    }
-
-    if (static_cast<size_t>(n) < sizeof(ChifPktHeader))
-    {
-        lg2::warning("Short packet received: {SIZE} bytes", "SIZE", n);
-        return;
-    }
-
-    auto hdr = parseHeader(
-        std::span<const uint8_t>(recvBuf.data(), static_cast<size_t>(n)));
-
-    uint8_t svcId = hdr.serviceId;
-    uint16_t cmd = hdr.command;
-    uint16_t seq = hdr.sequence;
-
-    lg2::debug("CHIF RX: svc={SVC} cmd={CMD} seq={SEQ} size={SZ}", "SVC",
-               lg2::hex, svcId, "CMD", lg2::hex, cmd, "SEQ", seq, "SZ", n);
-
-    auto it = handlers.find(hdr.serviceId);
-    if (it == handlers.end())
-    {
-        lg2::warning("CHIF DROP: no handler for svc={SVC} cmd={CMD}", "SVC",
-                     lg2::hex, svcId, "CMD", lg2::hex, cmd);
-        return;
-    }
-
-    auto reqSpan =
-        std::span<const uint8_t>(recvBuf.data(), static_cast<size_t>(n));
-    auto respSpan = std::span<uint8_t>(respBuf);
-
-    int respSize = it->second->handle(reqSpan, respSpan);
-    if (respSize > 0)
-    {
-        if (static_cast<size_t>(respSize) < sizeof(ChifPktHeader))
-        {
-            lg2::error("Handler returned invalid response size: {SZ}", "SZ",
-                       respSize);
-            return;
-        }
-
-        auto rspHdr = parseHeader(std::span<const uint8_t>(
-            respBuf.data(), static_cast<size_t>(respSize)));
-        uint8_t rspSvc = rspHdr.serviceId;
-        uint16_t rspCmd = rspHdr.command;
-        uint16_t rspSeq = rspHdr.sequence;
-
-        lg2::debug("CHIF TX: svc={SVC} cmd={CMD} seq={SEQ} size={SZ}", "SVC",
-                   lg2::hex, rspSvc, "CMD", lg2::hex, rspCmd, "SEQ", rspSeq,
-                   "SZ", respSize);
-
-        auto written = channel->write(std::span<const uint8_t>(
-            respBuf.data(), static_cast<size_t>(respSize)));
-        if (written < 0)
-        {
-            int savedErrno = errno;
-            lg2::error("CHIF TX failed for cmd={CMD}: errno={ERR}", "CMD",
-                       lg2::hex, cmd, "ERR", savedErrno);
-        }
-    }
-    else
-    {
-        lg2::debug("CHIF: no response for cmd={CMD}", "CMD", lg2::hex, cmd);
-    }
 }
 
 } // namespace chif

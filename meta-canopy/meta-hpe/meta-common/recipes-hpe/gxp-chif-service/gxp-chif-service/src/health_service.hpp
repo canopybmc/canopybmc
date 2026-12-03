@@ -2,10 +2,11 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
-#include "packet.hpp"
+#include "protocol.hpp"
 
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 namespace chif
 {
@@ -38,12 +39,16 @@ inline constexpr uint8_t healthLedMaxType = 5;
 class HealthService : public ServiceHandler
 {
   public:
-    int handle(std::span<const uint8_t> request,
-               std::span<uint8_t> response) override;
+    HandlerResult handle(const Request& req, std::span<uint8_t> reply) override;
 
-    uint8_t serviceId() const override
+    uint8_t serviceId() const noexcept override
     {
         return healthServiceId;
+    }
+
+    std::string_view name() const noexcept override
+    {
+        return "health";
     }
 };
 

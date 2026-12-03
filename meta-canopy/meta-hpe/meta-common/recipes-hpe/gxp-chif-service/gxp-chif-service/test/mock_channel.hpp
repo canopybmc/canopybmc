@@ -2,9 +2,9 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
-#include "packet.hpp"
+#include "channel.hpp"
 
-#include <cstring>
+#include <algorithm>
 #include <deque>
 #include <vector>
 
@@ -16,97 +16,36 @@ namespace chif::test
 class MockChannel : public Channel
 {
   public:
-    // Queue a packet for the daemon to read.
-    void enqueuePacket(std::span<const uint8_t> pkt)
+    void enqueue(std::span<const uint8_t> packet)
     {
-        pendingReads.emplace_back(pkt.begin(), pkt.end());
+        pending.emplace_back(packet.begin(), packet.end());
     }
 
-    // Build and enqueue a CHIF packet with the given header fields and payload.
-    void enqueuePacket(uint16_t command, uint8_t serviceId, uint16_t sequence,
-                       std::span<const uint8_t> payload)
+    std::expected<size_t, std::error_code> read(std::span<uint8_t> buf) override
     {
-        std::vector<uint8_t> pkt(sizeof(ChifPktHeader) + payload.size());
-        ChifPktHeader hdr{};
-        hdr.pktSize = static_cast<uint16_t>(pkt.size());
-        hdr.sequence = sequence;
-        hdr.command = command;
-        hdr.serviceId = serviceId;
-        hdr.version = 0x01;
-        std::memcpy(pkt.data(), &hdr, sizeof(hdr));
-        if (!payload.empty())
+        if (pending.empty())
         {
-            std::memcpy(pkt.data() + sizeof(hdr), payload.data(),
-                        payload.size());
+            return std::unexpected(std::make_error_code(
+                std::errc::resource_unavailable_try_again));
         }
-        pendingReads.push_back(std::move(pkt));
+        const auto& pkt = pending.front();
+        const auto n = std::min(buf.size(), pkt.size());
+        std::ranges::copy(std::span(pkt).first(n), buf.begin());
+        pending.pop_front();
+        return n;
     }
 
-    // Convenience: enqueue a header-only packet (no payload).
-    void enqueuePacket(uint16_t command, uint8_t serviceId,
-                       uint16_t sequence = 1)
+    std::expected<void, std::error_code> write(
+        std::span<const uint8_t> packet) override
     {
-        enqueuePacket(command, serviceId, sequence, std::span<const uint8_t>{});
+        written.emplace_back(packet.begin(), packet.end());
+        return {};
     }
 
-    ssize_t read(std::span<uint8_t> buf) override
-    {
-        if (pendingReads.empty())
-        {
-            return 0; // signal end-of-data
-        }
-        auto& pkt = pendingReads.front();
-        size_t n = std::min(buf.size(), pkt.size());
-        std::memcpy(buf.data(), pkt.data(), n);
-        pendingReads.pop_front();
-        return static_cast<ssize_t>(n);
-    }
-
-    ssize_t write(std::span<const uint8_t> buf) override
-    {
-        sentPackets.emplace_back(buf.begin(), buf.end());
-        return static_cast<ssize_t>(buf.size());
-    }
-
-    // Access captured responses.
-    const std::vector<std::vector<uint8_t>>& writtenPackets() const
-    {
-        return sentPackets;
-    }
-
-    // Get the last written response header (convenience).
-    ChifPktHeader lastResponseHeader() const
-    {
-        if (sentPackets.empty())
-        {
-            return {};
-        }
-        return parseHeader(sentPackets.back());
-    }
-
-    // Get the last written response payload (after header).
-    std::vector<uint8_t> lastResponsePayload() const
-    {
-        if (sentPackets.empty())
-        {
-            return {};
-        }
-        const auto& pkt = sentPackets.back();
-        if (pkt.size() <= sizeof(ChifPktHeader))
-        {
-            return {};
-        }
-        return {pkt.begin() + sizeof(ChifPktHeader), pkt.end()};
-    }
-
-    void clearWritten()
-    {
-        sentPackets.clear();
-    }
+    std::vector<std::vector<uint8_t>> written;
 
   private:
-    std::deque<std::vector<uint8_t>> pendingReads;
-    std::vector<std::vector<uint8_t>> sentPackets;
+    std::deque<std::vector<uint8_t>> pending;
 };
 
 } // namespace chif::test

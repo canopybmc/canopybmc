@@ -3,12 +3,13 @@
 #include "rom_service.hpp"
 
 #include "mdr_bridge.hpp"
-#include "packet.hpp"
+#include "protocol.hpp"
 #include "smbios_writer.hpp"
 
 #include <phosphor-logging/lg2.hpp>
 
 #include <cstdint>
+#include <expected>
 #include <span>
 
 namespace chif
@@ -18,125 +19,56 @@ RomService::RomService(SmbiosWriter& writer, MdrBridge* mdrBridge) :
     writer(writer), mdrBridge(mdrBridge)
 {}
 
-int RomService::handle(std::span<const uint8_t> request,
-                       std::span<uint8_t> response)
+HandlerResult RomService::handle(const Request& req, std::span<uint8_t> reply)
 {
-    if (request.size() < sizeof(ChifPktHeader))
-    {
-        return -1;
-    }
-
-    auto hdr = parseHeader(request);
-
-    switch (hdr.command)
+    switch (req.header.command)
     {
         case romCmdBegin:
-            return handleBegin(hdr, response);
+            lg2::info("ROM: begin SMBIOS reception");
+            writer.begin();
+            break;
         case romCmdRecord:
-            return handleRecord(hdr, request, response);
+        case romCmdBlob:
+            if (req.payload.empty())
+            {
+                lg2::warning("ROM: empty record received");
+                break;
+            }
+            lg2::debug("ROM: {BYTES} bytes of SMBIOS records", "BYTES",
+                       req.payload.size());
+            writer.addRecord(req.payload);
+            break;
         case romCmdEnd:
-            return handleEnd(hdr, response);
+            handleEnd();
+            break;
         case romCmdPowerData:
             lg2::info("ROM: power data received (ack only)");
-            return buildHeaderOnlyResponse(hdr, response);
+            break;
         case romCmdThermal:
             lg2::info("ROM: thermal data received (ack only)");
-            return buildHeaderOnlyResponse(hdr, response);
-        case romCmdBlob:
-            return handleBlob(hdr, request, response);
+            break;
         default:
-        {
-            // lg2 takes a reference, which cannot bind to a packed field.
-            uint16_t command = hdr.command;
-            lg2::warning("ROM: unknown command, dropping", "CMD", lg2::hex,
-                         command);
-            return -1;
-        }
-    }
-}
-
-int RomService::handleBegin(const ChifPktHeader& reqHdr,
-                            std::span<uint8_t> response)
-{
-    lg2::info("ROM: begin SMBIOS reception");
-    writer.begin();
-    // HPE reference: header-only response (8 bytes), no payload, no response
-    // bit
-    return buildHeaderOnlyResponse(reqHdr, response);
-}
-
-int RomService::handleRecord(const ChifPktHeader& reqHdr,
-                             std::span<const uint8_t> request,
-                             std::span<uint8_t> response)
-{
-    auto data = payload(request);
-    if (data.empty())
-    {
-        lg2::warning("ROM: empty record received");
-        return buildHeaderOnlyResponse(reqHdr, response);
+            return std::unexpected(Error::unknownCommand);
     }
 
-    writer.addRecord(data);
-    // HPE framework: default 8-byte header response for all ROM commands
-    return buildHeaderOnlyResponse(reqHdr, response);
+    return Reply(reply).finish(req.header, req.header.command);
 }
 
-int RomService::handleEnd(const ChifPktHeader& reqHdr,
-                          std::span<uint8_t> response)
+void RomService::handleEnd()
 {
     lg2::info("ROM: end SMBIOS reception, {SIZE} bytes accumulated", "SIZE",
               writer.dataSize());
 
-    bool ok = writer.finalize();
-    if (!ok)
+    if (!writer.finalize())
     {
         lg2::error("ROM: SMBIOS finalization failed");
+        return;
     }
 
-    // HPE reference: send header-only response first, then finalize
-    int respSize = buildHeaderOnlyResponse(reqHdr, response);
-
-    // Trigger smbios-mdr to parse the new data
-    if (ok && mdrBridge != nullptr)
+    if (mdrBridge != nullptr)
     {
         mdrBridge->synchronize();
     }
-
-    return respSize;
-}
-
-int RomService::handleBlob(const ChifPktHeader& reqHdr,
-                           std::span<const uint8_t> request,
-                           std::span<uint8_t> response)
-{
-    // Blob command sends multiple SMBIOS records in a single packet.
-    auto data = payload(request);
-    if (data.empty())
-    {
-        lg2::warning("ROM: empty blob received");
-        return buildHeaderOnlyResponse(reqHdr, response);
-    }
-
-    lg2::info("ROM: blob received, {SIZE} bytes", "SIZE", data.size());
-    writer.addRecord(data);
-    // HPE framework: default 8-byte header response for all ROM commands
-    return buildHeaderOnlyResponse(reqHdr, response);
-}
-
-int RomService::buildHeaderOnlyResponse(const ChifPktHeader& reqHdr,
-                                        std::span<uint8_t> response)
-{
-    // ROM responses: 8-byte header only, no payload, no response bit.
-    // This matches the HPE reference romchf_submit() behavior.
-    constexpr uint16_t respSize = static_cast<uint16_t>(sizeof(ChifPktHeader));
-
-    if (response.size() < respSize)
-    {
-        return -1;
-    }
-
-    initRomResponse(response, reqHdr, respSize);
-    return respSize;
 }
 
 } // namespace chif

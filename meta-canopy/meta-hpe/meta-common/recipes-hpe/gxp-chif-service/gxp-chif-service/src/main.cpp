@@ -3,22 +3,19 @@
 
 #include "bios_config_service.hpp"
 #include "boot_service.hpp"
+#include "channel.hpp"
 #include "chif_daemon.hpp"
 #include "ev_storage.hpp"
 #include "health_service.hpp"
 #include "mdr_bridge.hpp"
-#include "packet.hpp"
 #include "platdef_extract.hpp"
 #include "rom_service.hpp"
 #include "smbios_writer.hpp"
 #include "smif_service.hpp"
 #include "sram_regions.hpp"
 
-#include <fcntl.h>
 #include <sys/signalfd.h>
-#include <sys/types.h>
 #include <systemd/sd-event.h>
-#include <unistd.h>
 
 #include <phosphor-logging/lg2.hpp>
 #include <sdbusplus/bus.hpp>
@@ -28,13 +25,11 @@
 #include <xyz/openbmc_project/Common/FactoryReset/server.hpp>
 #include <xyz/openbmc_project/Common/error.hpp>
 
-#include <cerrno>
 #include <csignal>
 #include <cstdint>
 #include <cstring>
 #include <memory>
-#include <span>
-#include <unordered_map>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -104,63 +99,25 @@ int onTerminate(sd_event_source* source, const struct signalfd_siginfo* /*si*/,
     return 0;
 }
 
-// Real device channel wrapping /dev/chif24
-class DeviceChannel : public chif::Channel
-{
-  public:
-    explicit DeviceChannel(int fd) : fd(fd) {}
-
-    ~DeviceChannel() override
-    {
-        if (fd >= 0)
-        {
-            close(fd);
-        }
-    }
-
-    DeviceChannel(const DeviceChannel&) = delete;
-    DeviceChannel& operator=(const DeviceChannel&) = delete;
-
-    ssize_t read(std::span<uint8_t> buf) override
-    {
-        return ::read(fd, buf.data(), buf.size());
-    }
-
-    ssize_t write(std::span<const uint8_t> buf) override
-    {
-        return ::write(fd, buf.data(), buf.size());
-    }
-
-    int pollFd() const override
-    {
-        return fd;
-    }
-
-  private:
-    int fd;
-};
-
 } // namespace
 
 int main()
 {
     lg2::info("GXP CHIF service starting, version 1.0.0");
 
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
-    int fd = open(chifDevice, O_RDWR | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0)
+    auto channel = chif::DeviceChannel::open(chifDevice);
+    if (!channel)
     {
         lg2::error("Failed to open {DEV}: {ERR}", "DEV", chifDevice, "ERR",
-                   strerror(errno));
+                   channel.error().message());
         return 1;
     }
-
-    auto channel = std::make_unique<DeviceChannel>(fd);
 
     sd_event* event = nullptr;
     if (int r = sd_event_default(&event); r < 0)
     {
-        lg2::error("Failed to create event loop: {ERR}", "ERR", strerror(-r));
+        lg2::error("Failed to create event loop: {ERR}", "ERR",
+                   std::generic_category().message(-r));
         return 1;
     }
 
@@ -189,10 +146,10 @@ int main()
     chif::BiosConfigService biosConfigService(bus, evStorage);
 
     // Build daemon and register handlers
-    chif::ChifDaemon daemon(std::move(channel));
+    chif::ChifDaemon daemon(std::move(*channel));
     daemon.registerHandler(
         std::make_unique<chif::RomService>(smbiosWriter, &mdrBridge));
-    auto smifService = std::make_unique<chif::SmifService>(&bus, &evStorage);
+    auto smifService = std::make_unique<chif::SmifService>(evStorage, &bus);
     auto* smif = smifService.get();
     bool platDefLoaded = installPlatDef(bus, *smif);
     daemon.registerHandler(std::move(smifService));
