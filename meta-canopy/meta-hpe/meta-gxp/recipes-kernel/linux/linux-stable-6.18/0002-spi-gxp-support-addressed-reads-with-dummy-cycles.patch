@@ -22,6 +22,9 @@ change in behavior. Route operations with dummy cycles in gxp_spi_read()
 to the register-based path since the memory-mapped window does not
 support non-standard SPI commands.
 
+[tan: do the dummy check in gxp_spi_can_read_direct(), so that
+ adjust_op_size also caps these reads to the data FIFO]
+
 Fixes: d1fe233a1e8d ("spi: spi-gxp: Add support for HPE GXP SoCs")
 
 Upstream-Status: Pending
@@ -32,7 +35,7 @@ Signed-off-by: Christian Walter <christian.walter@9elements.com>
  1 file changed, 7 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/spi/spi-gxp.c b/drivers/spi/spi-gxp.c
-index 5e3fbf91ca0c..c8a8df55bcfd 100644
+index 7cd3cb393b70..14c67f9d3d4f 100644
 --- a/drivers/spi/spi-gxp.c
 +++ b/drivers/spi/spi-gxp.c
 @@ -77,9 +77,11 @@ static int gxp_spi_read_reg(struct gxp_spi_chip *chip, const struct spi_mem_op *
@@ -57,12 +60,12 @@ index 5e3fbf91ca0c..c8a8df55bcfd 100644
  
  	writeb(op->cmd.opcode, reg_base + OFFSET_SPICMD);
  
-@@ -145,6 +147,9 @@ static ssize_t gxp_spi_read(struct gxp_spi_chip *chip, const struct spi_mem_op *
- 	struct gxp_spi *spifi = chip->spifi;
- 	u32 offset = op->addr.val;
+@@ -145,6 +147,9 @@ static bool gxp_spi_can_read_direct(struct gxp_spi_chip *chip,
+ {
+ 	u64 offset = op->addr.val;
  
 +	if (op->dummy.nbytes)
-+		return gxp_spi_read_reg(chip, op);
++		return false;
 +
  	if (chip->cs == 0)
  		offset += 0x4000000;
