@@ -1,0 +1,310 @@
+name: "Power: NMI"
+description: >-
+  Verify the diagnostic NMI path end-to-end: x86-power-control owns the
+  nmi-out GPIO line and exports xyz.openbmc_project.Control.Host.NMI, a
+  direct D-Bus call pulses the line, and a Redfish "Nmi" reset reaches the
+  host.
+
+  The NMI is first sent with the host powered off (pulse only, no side
+  effects), then with the host OS running. The host OS panics on the NMI, so
+  the test checks that it becomes unreachable. The host does not log an
+  SEL/IML entry for the NMI, so the test does not check for one. The host is
+  forced off at the end.
+
+defaults:
+  transport: &bmc_ssh
+    proto: ssh
+    options:
+      host: "[[attributes.BMC]]"
+      user: "root"
+      password: "[[attributes.BMCPassword]]"
+
+variables:
+  JournalSince: null
+  ConsoleOffset: null
+
+stages:
+  - name: NMI Plumbing
+    steps:
+      - cmd: shell
+        name: nmi-out GPIO line found by power-control
+        transport: *bmc_ssh
+        options:
+          timeout: 10s
+        parameters:
+          command: >-
+            journalctl -b -t power-control --no-pager | grep 'nmi-out' || true;
+            ! journalctl -b -t power-control --no-pager | grep -q 'Failed to .* nmi-out'
+          expect:
+            - regex: "nmi-out set to"
+
+      - cmd: shell
+        name: nmi-out GPIO line owned by power-control (gpioinfo)
+        transport: *bmc_ssh
+        options:
+          timeout: 10s
+          on-failure: continue
+        parameters:
+          command: "gpioinfo | grep '\"nmi-out\"'"
+          expect:
+            - regex: 'output.*power-control|power-control.*output'
+
+      - cmd: cmd
+        name: NMI D-Bus service exported
+        transport: *bmc_ssh
+        options:
+          timeout: 10s
+        parameters:
+          executable: busctl
+          args: [introspect, xyz.openbmc_project.Control.Host.NMI, /xyz/openbmc_project/control/host0/nmi, xyz.openbmc_project.Control.Host.NMI]
+          expect:
+            - regex: '\.NMI\s+method'
+
+      - cmd: redfish
+        name: ResetActionInfo allows Nmi
+        transport: &local
+          proto: local
+        options:
+          timeout: 30s
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: &redfish_auth
+            user: root
+            password: "[[attributes.BMCPassword]]"
+          validate: inventory
+          inventory:
+            rules:
+              - path: /redfish/v1/Systems/system/ResetActionInfo
+                forEach: Parameters
+                where: { prop: Name, op: eq, value: ResetType }
+                prop: AllowableValues
+                op: contains
+                value: Nmi
+
+  - name: NMI With Host Off (D-Bus)
+    steps:
+      - cmd: redfish
+        name: Power off host
+        transport: *local
+        options:
+          timeout: 2m
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: *redfish_auth
+          validate: request
+          request:
+            method: POST
+            path: /redfish/v1/Systems/system/Actions/ComputerSystem.Reset
+            body:
+              ResetType: ForceOff
+            status: [200, 204]
+            rules:
+              - { path: /redfish/v1/Systems/system, prop: PowerState, value: "Off" }
+            retry: { timeout: 1m, interval: 2s }
+
+      - cmd: shell
+        name: Record journal timestamp
+        transport: *bmc_ssh
+        parameters:
+          command: "date +%s"
+          expect:
+            - regex: "^[0-9]+$"
+          variable: JournalSince
+
+      - cmd: cmd
+        name: Call NMI method via D-Bus
+        transport: *bmc_ssh
+        options:
+          timeout: 10s
+        parameters:
+          executable: busctl
+          args: [call, xyz.openbmc_project.Control.Host.NMI, /xyz/openbmc_project/control/host0/nmi, xyz.openbmc_project.Control.Host.NMI, NMI]
+
+      - cmd: shell
+        name: nmi-out pulsed and released (systemd-journal)
+        transport: *bmc_ssh
+        options:
+          timeout: 30s
+        parameters:
+          command: >-
+            until journalctl -t power-control --since @{{ JournalSince }} --no-pager
+            | grep -q 'nmi-out released'; do sleep 1; done;
+            journalctl -t power-control --since @{{ JournalSince }} --no-pager
+          expect:
+            - regex: "NMI out action completed"
+            - regex: "nmi-out released"
+
+      - cmd: shell
+        name: NMIDiagnosticInterrupt message logged
+        transport: *bmc_ssh
+        options:
+          timeout: 10s
+        parameters:
+          command: >-
+            journalctl --since @{{ JournalSince }} --no-pager
+            REDFISH_MESSAGE_ID=OpenBMC.0.1.NMIDiagnosticInterrupt
+          expect:
+            - regex: "NMI Diagnostic Interrupt"
+
+      - cmd: redfish
+        name: Host stays powered off
+        transport: *local
+        options:
+          timeout: 10s
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: *redfish_auth
+          validate: inventory
+          inventory:
+            rules:
+              - path: /redfish/v1/Systems/system
+                prop: PowerState
+                op: eq
+                value: "Off"
+
+  - name: Boot Host OS
+    steps:
+      - cmd: shell
+        name: Clear stale SMBIOS data
+        transport: *bmc_ssh
+        parameters:
+          command: "rm -f /var/lib/smbios/smbios2"
+
+      - cmd: redfish
+        name: Power on host
+        transport: *local
+        options:
+          timeout: 7m
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: *redfish_auth
+          validate: request
+          request:
+            method: POST
+            path: /redfish/v1/Systems/system/Actions/ComputerSystem.Reset
+            body:
+              ResetType: "On"
+            status: [200, 204]
+            rules:
+              - { path: /redfish/v1/Systems/system, prop: PowerState, value: "On" }
+            retry: { timeout: 5m, interval: 5s }
+
+      - cmd: shell
+        name: Wait for SMBIOS transfer (host POST complete)
+        transport: *bmc_ssh
+        options:
+          timeout: 15m
+        parameters:
+          command: >-
+            while [ ! -f /var/lib/smbios/smbios2 ] ||
+                  [ $(stat -c %s /var/lib/smbios/smbios2 2>/dev/null || echo 0) -le 1000 ];
+            do sleep 1; done;
+            echo "SMBIOS ready: $(stat -c %s /var/lib/smbios/smbios2) bytes"
+          expect:
+            - regex: "SMBIOS ready"
+
+      - cmd: ping
+        name: Wait for host OS
+        options:
+          timeout: 20m
+        parameters:
+          host: "[[attributes.Host]]"
+
+  - name: NMI With Host Running (Redfish)
+    on-failure: continue
+    steps:
+      - cmd: shell
+        name: Record journal timestamp
+        transport: *bmc_ssh
+        parameters:
+          command: "date +%s"
+          expect:
+            - regex: "^[0-9]+$"
+          variable: JournalSince
+
+      - cmd: shell
+        name: Record console log offset
+        transport: *bmc_ssh
+        parameters:
+          command: "wc -c < /var/log/obmc-console.log 2>/dev/null || echo 0"
+          expect:
+            - regex: "^[0-9]+$"
+          variable: ConsoleOffset
+
+      - cmd: redfish
+        name: Send Nmi
+        transport: *local
+        options:
+          timeout: 1m
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: *redfish_auth
+          validate: request
+          request:
+            method: POST
+            path: /redfish/v1/Systems/system/Actions/ComputerSystem.Reset
+            body:
+              ResetType: Nmi
+            status: [200, 204]
+            rules:
+              - { path: /redfish/v1/Systems/system, prop: PowerState, value: "On" }
+
+      - cmd: shell
+        name: nmi-out pulsed and released (systemd-journal)
+        transport: *bmc_ssh
+        options:
+          timeout: 30s
+        parameters:
+          command: >-
+            until journalctl -t power-control --since @{{ JournalSince }} --no-pager
+            | grep -q 'nmi-out released'; do sleep 1; done;
+            journalctl -t power-control --since @{{ JournalSince }} --no-pager
+          expect:
+            - regex: "NMI out action completed"
+            - regex: "nmi-out released"
+
+      - cmd: shell
+        name: Host OS goes down (panic on NMI)
+        transport: *local
+        options:
+          timeout: 3m
+        parameters:
+          command: >-
+            while ping -c 1 -W 1 [[attributes.Host]] >/dev/null 2>&1; do sleep 1; done;
+            echo "host unreachable after NMI"
+          expect:
+            - regex: "host unreachable after NMI"
+
+      - cmd: shell
+        name: Console shows NMI / panic
+        transport: *bmc_ssh
+        options:
+          timeout: 10s
+          on-failure: continue
+        parameters:
+          command: >-
+            tail -c +$(({{ ConsoleOffset }} + 1)) /var/log/obmc-console.log
+            | grep -aiE 'NMI|Kernel panic' | tail -n 20
+          expect:
+            - regex: "(?i)nmi|kernel panic"
+
+  - name: Cleanup
+    steps:
+      - cmd: redfish
+        name: Power off host
+        transport: *local
+        options:
+          timeout: 2m
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: *redfish_auth
+          validate: request
+          request:
+            method: POST
+            path: /redfish/v1/Systems/system/Actions/ComputerSystem.Reset
+            body:
+              ResetType: ForceOff
+            status: [200, 204]
+            rules:
+              - { path: /redfish/v1/Systems/system, prop: PowerState, value: "Off" }
+            retry: { timeout: 1m, interval: 2s }
