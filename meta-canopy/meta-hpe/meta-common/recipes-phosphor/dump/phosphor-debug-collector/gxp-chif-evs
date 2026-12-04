@@ -1,0 +1,17 @@
+#!/bin/bash
+#
+# config: 235 30
+# @brief: Copy the BIOS environment variables (EVs) of chif-service.
+#
+
+# The sourced `functions` file is not
+# available during shellcheck linting
+#
+# shellcheck disable=SC1091
+. "$DREPORT_INCLUDE/functions"
+
+evs_file="/var/lib/chif/evs.dat"
+
+if [ -e "$evs_file" ]; then
+    add_copy_file "$evs_file" "EV store"
+fi
