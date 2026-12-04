@@ -1,0 +1,8 @@
+/xyz/openbmc_project/inventory/system:
+    - Interface: xyz.openbmc_project.Inventory.Decorator.AssetTag
+      Properties:
+          AssetTag:
+              Default: '""'
+              Validation:
+                  Type: "regex"
+                  Validator: "^[ -~]{0,63}$"
