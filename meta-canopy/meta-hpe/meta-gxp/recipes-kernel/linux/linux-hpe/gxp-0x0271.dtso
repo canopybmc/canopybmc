@@ -22,8 +22,8 @@
 	kcs_reg: kcs_reg@80fd0400 {
 		compatible = "hpe,gxp-kcs-bmc";
 		reg = <0x80fd0400 0x8>;
-		interrupts = <6>;
-		interrupt-parent = <&vic1>;
+		interrupts-extended = <&vic1 6>, <&fn2 2 3>;
+		interrupt-names = "kcs", "host-reset";
 		kcs-chan = <1>;
 		status = "okay";
 		kcs-bmc-cfg = <&kcs_conf>;

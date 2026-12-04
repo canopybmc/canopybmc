@@ -12,8 +12,8 @@ Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
 ---
  drivers/char/ipmi/Kconfig       |  12 ++
  drivers/char/ipmi/Makefile      |   1 +
- drivers/char/ipmi/kcs_bmc_gxp.c | 230 ++++++++++++++++++++++++++++++++
- 3 files changed, 243 insertions(+)
+ drivers/char/ipmi/kcs_bmc_gxp.c | 306 ++++++++++++++++++++++++++++++++
+ 3 files changed, 319 insertions(+)
  create mode 100644 drivers/char/ipmi/kcs_bmc_gxp.c
 
 diff --git a/drivers/char/ipmi/Kconfig b/drivers/char/ipmi/Kconfig
@@ -53,7 +53,7 @@ new file mode 100644
 index 000000000000..a81a73c0e501
 --- /dev/null
 +++ b/drivers/char/ipmi/kcs_bmc_gxp.c
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,306 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/* Copyright (C) 2019 Hewlett-Packard Development Company, L.P.
 + *
@@ -64,6 +64,7 @@ index 000000000000..a81a73c0e501
 + */
 +
 +#include <linux/atomic.h>
++#include <linux/devm-helpers.h>
 +#include <linux/errno.h>
 +#include <linux/interrupt.h>
 +#include <linux/io.h>
@@ -76,6 +77,7 @@ index 000000000000..a81a73c0e501
 +#include <linux/sched.h>
 +#include <linux/slab.h>
 +#include <linux/timer.h>
++#include <linux/workqueue.h>
 +
 +#include "kcs_bmc_device.h"
 +
@@ -93,10 +95,17 @@ index 000000000000..a81a73c0e501
 +
 +#define GXP_KCS_LPC_ACTIVATE 0x01
 +
++#define GXP_KCS_REACTIVATE_MS		100
++#define GXP_KCS_REACTIVATE_CHECKS	20
++
 +	struct gxp_kcs_bmc {
 +	struct kcs_bmc_device kcs_bmc;
 +	void __iomem *kcsRegMap;
 +	struct regmap *kcsCfgMap;
++	int irq;
++	bool irq_enabled;
++	struct delayed_work reactivate;
++	atomic_t reactivate_checks;
 +};
 +
 +static inline struct gxp_kcs_bmc *to_gxp_kcs_bmc(struct kcs_bmc_device *kcs_bmc)
@@ -149,26 +158,88 @@ index 000000000000..a81a73c0e501
 +	regmap_write(priv->kcsCfgMap, 0x00, GXP_KCS_LPC_ACTIVATE);
 +}
 +
++/*
++ * A host platform reset clears the activate bit. Check it for a while after
++ * every reset edge, as the bit may only clear once the reset is released.
++ */
++static void gxp_kcs_reactivate_work(struct work_struct *work)
++{
++	struct gxp_kcs_bmc *priv = container_of(to_delayed_work(work),
++						struct gxp_kcs_bmc, reactivate);
++	unsigned int val;
++
++	if (!regmap_read(priv->kcsCfgMap, 0x00, &val) &&
++	    !(val & GXP_KCS_LPC_ACTIVATE)) {
++		gxp_kcs_turn_on_auto_irq(&priv->kcs_bmc);
++		gxp_kcs_activate(&priv->kcs_bmc);
++		dev_dbg(priv->kcs_bmc.dev, "reactivated after host reset\n");
++	}
++
++	if (atomic_dec_if_positive(&priv->reactivate_checks) >= 0)
++		schedule_delayed_work(&priv->reactivate,
++				      msecs_to_jiffies(GXP_KCS_REACTIVATE_MS));
++}
++
++static irqreturn_t gxp_kcs_host_reset_irq(int irq, void *arg)
++{
++	struct gxp_kcs_bmc *priv = arg;
++
++	atomic_set(&priv->reactivate_checks, GXP_KCS_REACTIVATE_CHECKS);
++	mod_delayed_work(system_wq, &priv->reactivate, 0);
++
++	return IRQ_HANDLED;
++}
++
++static int gxp_kcs_config_host_reset(struct gxp_kcs_bmc *priv,
++				     struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	int irq, rc;
++
++	irq = platform_get_irq_byname_optional(pdev, "host-reset");
++	if (irq == -ENXIO)
++		return 0;
++	if (irq < 0)
++		return irq;
++
++	rc = devm_delayed_work_autocancel(dev, &priv->reactivate,
++					  gxp_kcs_reactivate_work);
++	if (rc)
++		return rc;
++
++	return devm_request_irq(dev, irq, gxp_kcs_host_reset_irq, IRQF_SHARED,
++				"gxp-kcs-host-reset", priv);
++}
++
 +static void gxp_kcs_irq_mask_update(struct kcs_bmc_device *kcs_bmc, u8 mask,
 +					u8 state)
 +{
-+	struct device *dev = kcs_bmc->dev;
++	struct gxp_kcs_bmc *priv = to_gxp_kcs_bmc(kcs_bmc);
++	bool enable = state & KCS_BMC_EVENT_TYPE_IBF;
 +
-+	dev_dbg(dev, "Update mask %x state %x\n", mask, state);
++	dev_dbg(kcs_bmc->dev, "Update mask %x state %x\n", mask, state);
++
++	if (!(mask & KCS_BMC_EVENT_TYPE_IBF) || enable == priv->irq_enabled)
++		return;
++
++	priv->irq_enabled = enable;
++	if (enable)
++		enable_irq(priv->irq);
++	else
++		disable_irq_nosync(priv->irq);
 +}
 +
 +static irqreturn_t gxp_kcs_irq(int irq, void *arg)
 +{
 +	struct kcs_bmc_device *kcs_bmc = arg;
 +
-+	if (!kcs_bmc_handle_event(kcs_bmc))
-+		return IRQ_HANDLED;
-+	return IRQ_NONE;
++	return kcs_bmc_handle_event(kcs_bmc);
 +}
 +
 +static int gxp_kcs_config_irq(struct kcs_bmc_device *kcs_bmc,
 +				  struct platform_device *pdev)
 +{
++	struct gxp_kcs_bmc *priv = to_gxp_kcs_bmc(kcs_bmc);
 +	struct device *dev = &pdev->dev;
 +	int irq;
 +
@@ -176,8 +247,9 @@ index 000000000000..a81a73c0e501
 +	if (irq < 0) {
 +		return irq;
 +	}
++	priv->irq = irq;
 +
-+	return devm_request_irq(dev, irq, gxp_kcs_irq, IRQF_SHARED,
++	return devm_request_irq(dev, irq, gxp_kcs_irq, IRQF_NO_AUTOEN,
 +				dev_name(dev), kcs_bmc);
 +}
 +
@@ -243,6 +315,10 @@ index 000000000000..a81a73c0e501
 +	// Turn on KCS0
 +	dev_info(&pdev->dev, "Activate KCS Device\n");
 +	gxp_kcs_activate(kcs_bmc);
++
++	rc = gxp_kcs_config_host_reset(priv, pdev);
++	if (rc)
++		return dev_err_probe(dev, rc, "failed to set up host reset irq\n");
 +
 +	dev_info(dev, "channel=%u idr=0x%x odr=0x%x str=0x%x\n", chan,
 +		 kcs_bmc->ioreg.idr, kcs_bmc->ioreg.odr, kcs_bmc->ioreg.str);
