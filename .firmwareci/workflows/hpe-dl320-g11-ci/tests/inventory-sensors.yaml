@@ -39,7 +39,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/Sensors"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors"]
           expect:
             - regex: '"Members@odata.count": *([2-9][0-9]|[1-9][0-9]{2,})'
 
@@ -53,7 +53,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/Sensors"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors"]
           expect:
             - regex: "GXP_Temp"
       - cmd: cmd
@@ -64,7 +64,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/Sensors"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors"]
           expect:
             - regex: "DTS_CPU1"
       - cmd: cmd
@@ -75,7 +75,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/Sensors"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors"]
           expect:
             - regex: "Die_CPU1"
   - name: BMC collection on failure
