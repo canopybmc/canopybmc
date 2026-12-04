@@ -26,6 +26,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -46,6 +47,8 @@ constexpr const char* mapperIntf = "xyz.openbmc_project.ObjectMapper";
 constexpr const char* propIntf = "org.freedesktop.DBus.Properties";
 
 constexpr const char* inventoryRoot = "/xyz/openbmc_project/inventory";
+constexpr const char* systemInventoryPath =
+    "/xyz/openbmc_project/inventory/system";
 
 constexpr const char* assetIntf = "xyz.openbmc_project.Inventory.Decorator.Asset";
 constexpr const char* assetTagIntf =
@@ -179,7 +182,7 @@ std::optional<std::vector<uint8_t>> buildBaseboard(sdbusplus::bus_t& bus)
     std::optional<std::string> assetTag;
 
     // Preferred source: the EntityManager chassis/baseboard object, which holds
-    // the curated asset data (manufacturer, model, part, serial, asset tag).
+    // the curated asset data (manufacturer, model, part, serial).
     std::string emPath;
     for (const auto& [path, owners] : getSubTree(bus, chassisIntf))
     {
@@ -194,15 +197,12 @@ std::optional<std::vector<uint8_t>> buildBaseboard(sdbusplus::bus_t& bus)
     {
         PropertyMap asset =
             getAllProps(bus, entityManagerService, emPath, assetIntf);
-        PropertyMap tag =
-            getAllProps(bus, entityManagerService, emPath, assetTagIntf);
         PropertyMap item =
             getAllProps(bus, entityManagerService, emPath, itemIntf);
         manufacturer = getString(asset, "Manufacturer");
         model = getString(asset, "Model");
         part = getString(asset, "PartNumber");
         serial = getString(asset, "SerialNumber");
-        assetTag = getString(tag, "AssetTag");
         prettyName = getString(item, "PrettyName");
     }
     else
@@ -225,6 +225,23 @@ std::optional<std::vector<uint8_t>> buildBaseboard(sdbusplus::bus_t& bus)
         {
             part = getString(sys, "PartNumber");
         }
+    }
+
+    // The asset tag is user-settable and usually kept by another service on
+    // the well-known system object, as the path of the EntityManager object
+    // depends on its configuration. Prefer one on the EntityManager object.
+    SubTree tags = getSubTree(bus, assetTagIntf);
+    for (const std::string& path : {emPath, std::string(systemInventoryPath)})
+    {
+        auto it = tags.find(path);
+        if (path.empty() || it == tags.end() || it->second.empty())
+        {
+            continue;
+        }
+        PropertyMap tag =
+            getAllProps(bus, it->second.begin()->first, path, assetTagIntf);
+        assetTag = getString(tag, "AssetTag");
+        break;
     }
 
     if (!manufacturer && !model && !prettyName && !serial && !part)
@@ -477,6 +494,13 @@ int main()
         "type='signal',member='PropertiesChanged',interface='org.freedesktop."
         "DBus.Properties',arg0='xyz.openbmc_project.Inventory.Decorator."
         "Asset'",
+        [&](sdbusplus::message_t&) { schedule(); });
+
+    sdbusplus::bus::match_t assetTagChanged(
+        bus,
+        "type='signal',member='PropertiesChanged',interface='org.freedesktop."
+        "DBus.Properties',arg0='xyz.openbmc_project.Inventory.Decorator."
+        "AssetTag'",
         [&](sdbusplus::message_t&) { schedule(); });
 
     // Re-publish (ReScan) whenever fru-device (re)appears on the bus.
