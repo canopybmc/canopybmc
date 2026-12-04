@@ -7,4 +7,7 @@ attributes:
   Device: dl320
   Host: dl320g11-1.lab.9e.network
   HostUser: oscar
+  Chassis:
+    # entity-manager name of the baseboard, with spaces replaced by _
+    Board: HPE_ProLiant_DL320_Gen11
 reservation-system: dutctl
