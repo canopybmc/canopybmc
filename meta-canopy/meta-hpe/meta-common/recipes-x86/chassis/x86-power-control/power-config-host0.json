@@ -1,6 +1,12 @@
 {
   "gpio_configs": [
     {
+        "Name": "NMIOut",
+        "LineName": "nmi-out",
+        "Type": "GPIO",
+        "Polarity": "ActiveHigh"
+    },
+    {
         "Name": "PostComplete",
         "LineName": "post-complete",
         "Type": "GPIO",
