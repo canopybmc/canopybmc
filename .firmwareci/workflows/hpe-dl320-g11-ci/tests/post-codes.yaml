@@ -1,0 +1,303 @@
+name: "Host POST Codes"
+description: >-
+  Check that the BMC captures the POST codes the host writes to I/O port
+  84h. The test clears the PostCodes log, powers the host off and on,
+  and expects codes in the log and in the kernel's interrupt count.
+  Then it resets the host without a power cycle and checks again,
+  because a host reset can clear the capture enable bits and the driver
+  has to set them again. Slow: it waits for two POSTs.
+
+defaults:
+  transport: &bmc_ssh
+    proto: ssh
+    options:
+      host: "[[attributes.BMC]]"
+      user: "root"
+      password: "[[attributes.BMCPassword]]"
+
+stages:
+  - name: Driver and Services
+    steps:
+      - cmd: cmd
+        name: /dev/postcode is a character device
+        transport: *bmc_ssh
+        options:
+          timeout: 5s
+          on-failure: continue
+        parameters:
+          executable: test
+          args: ["-c", "/dev/postcode"]
+      - cmd: cmd
+        name: Driver is bound to the CSM child node
+        transport: *bmc_ssh
+        options:
+          timeout: 5s
+          on-failure: continue
+        parameters:
+          executable: test
+          args: ["-e", "/sys/bus/platform/drivers/gxp-post-code/800000a0.post-code"]
+      - cmd: shell
+        name: POST code and host reset interrupts are registered
+        transport: *bmc_ssh
+        options:
+          timeout: 5s
+          on-failure: continue
+        parameters:
+          command: "cat /proc/interrupts"
+          expect:
+            - regex: "gxp-post-code$"
+              count: 1
+            - regex: "gxp-post-code-host-reset$"
+              count: 1
+      - cmd: shell
+        name: snoopd and the post code manager are on D-Bus
+        transport: *bmc_ssh
+        options:
+          timeout: 10s
+          on-failure: continue
+        parameters:
+          command: "busctl list --no-pager"
+          expect:
+            - regex: "^xyz\\.openbmc_project\\.State\\.Boot\\.Raw "
+            - regex: "^xyz\\.openbmc_project\\.State\\.Boot\\.PostCode0 "
+
+  - name: Power Off Host
+    steps:
+      - cmd: redfish
+        name: Send ForceOff
+        transport: &local
+          proto: local
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: &rf_auth
+            user: root
+            password: "[[attributes.BMCPassword]]"
+          validate: request
+          request:
+            method: POST
+            path: /redfish/v1/Systems/system/Actions/ComputerSystem.Reset
+            body: {ResetType: ForceOff}
+            status: [200, 204, 409]
+      - cmd: redfish
+        name: Host is off
+        transport: *local
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: *rf_auth
+          validate: inventory
+          inventory:
+            retry: {timeout: 2m, interval: 2s}
+            rules:
+              - path: /redfish/v1/Systems/system
+                prop: PowerState
+                op: eq
+                value: "Off"
+
+  - name: Power On Host
+    steps:
+      - cmd: redfish
+        name: Clear the PostCodes log
+        transport: *local
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: *rf_auth
+          validate: request
+          request: &clear_log
+            method: POST
+            path: /redfish/v1/Systems/system/LogServices/PostCodes/Actions/LogService.ClearLog
+            body: {}
+            status: [200, 204]
+      - cmd: shell
+        name: Record the POST code interrupt count
+        transport: *bmc_ssh
+        parameters:
+          command: "awk '$NF == \"gxp-post-code\" { print $2 }' /proc/interrupts"
+          expect:
+            - regex: '^\d+$'
+          variable: IRQS_COLD
+      - cmd: shell
+        name: Clear stale SMBIOS data
+        transport: *bmc_ssh
+        parameters:
+          command: "rm -f /var/lib/smbios/smbios2"
+      - cmd: redfish
+        name: Send Power On
+        transport: *local
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: *rf_auth
+          validate: request
+          request:
+            method: POST
+            path: /redfish/v1/Systems/system/Actions/ComputerSystem.Reset
+            body: {ResetType: "On"}
+            status: [200, 204]
+      - cmd: shell
+        name: Wait for SMBIOS transfer
+        transport: *bmc_ssh
+        options:
+          timeout: 15m
+        parameters:
+          command: >-
+            while [ ! -f /var/lib/smbios/smbios2 ] ||
+                  [ $(stat -c %s /var/lib/smbios/smbios2 2>/dev/null || echo 0) -le 1000 ];
+            do sleep 1; done;
+            echo "SMBIOS ready"
+          expect:
+            - regex: "SMBIOS ready"
+
+  - name: Codes After Power On
+    steps:
+      - cmd: shell
+        name: POST code interrupts arrived
+        transport: *bmc_ssh
+        options:
+          on-failure: continue
+        parameters:
+          command: >-
+            now=$(awk '$NF == "gxp-post-code" { print $2 }' /proc/interrupts);
+            echo $((now - $IRQS_COLD))
+          expect:
+            - regex: '^(\d+)$'
+              ge: 10
+      - cmd: redfish
+        name: PostCodes log has entries
+        transport: *local
+        options:
+          on-failure: continue
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: *rf_auth
+          validate: inventory
+          inventory:
+            retry: {timeout: 1m, interval: 5s}
+            rules:
+              - path: /redfish/v1/Systems/system/LogServices/PostCodes
+                collection: Entries
+                op: ge
+                value: "10"
+      - cmd: shell
+        name: Capture is enabled
+        transport: *bmc_ssh
+        options:
+          on-failure: continue
+        parameters:
+          command: 'v=$(devmem 0x800000be 16); echo "csr=$v en=$((v & 3))"'
+          expect:
+            - regex: 'en=(\d+)$'
+              eq: 3
+      - cmd: shell
+        name: No codes were dropped
+        transport: *bmc_ssh
+        options:
+          on-failure: continue
+        parameters:
+          command: "dmesg"
+          expect:
+            - regex: "gxp-post-code.*FIFO full"
+              count: 0
+
+  - name: Reset Host
+    steps:
+      - cmd: redfish
+        name: Clear the PostCodes log
+        transport: *local
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: *rf_auth
+          validate: request
+          request: *clear_log
+      - cmd: shell
+        name: Record the interrupt counts
+        transport: *bmc_ssh
+        parameters:
+          command: >-
+            awk '$NF == "gxp-post-code" { c = $2 }
+            $NF == "gxp-post-code-host-reset" { r = $2 }
+            END { print c ":" r }' /proc/interrupts
+          expect:
+            - regex: '^\d+:\d+$'
+          variable: IRQS_WARM
+      - cmd: shell
+        name: Clear stale SMBIOS data
+        transport: *bmc_ssh
+        parameters:
+          command: "rm -f /var/lib/smbios/smbios2"
+      - cmd: redfish
+        name: Send ForceRestart
+        transport: *local
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: *rf_auth
+          validate: request
+          request:
+            method: POST
+            path: /redfish/v1/Systems/system/Actions/ComputerSystem.Reset
+            body: {ResetType: ForceRestart}
+            status: [200, 204]
+      - cmd: shell
+        name: Wait for SMBIOS transfer
+        transport: *bmc_ssh
+        options:
+          timeout: 15m
+        parameters:
+          command: >-
+            while [ ! -f /var/lib/smbios/smbios2 ] ||
+                  [ $(stat -c %s /var/lib/smbios/smbios2 2>/dev/null || echo 0) -le 1000 ];
+            do sleep 1; done;
+            echo "SMBIOS ready"
+          expect:
+            - regex: "SMBIOS ready"
+
+  - name: Codes After Host Reset
+    steps:
+      - cmd: shell
+        name: Host reset interrupt fired
+        transport: *bmc_ssh
+        options:
+          on-failure: continue
+        parameters:
+          command: >-
+            now=$(awk '$NF == "gxp-post-code-host-reset" { print $2 }' /proc/interrupts);
+            echo $((now - ${IRQS_WARM#*:}))
+          expect:
+            - regex: '^(\d+)$'
+              ge: 1
+      - cmd: shell
+        name: POST code interrupts arrived
+        transport: *bmc_ssh
+        options:
+          on-failure: continue
+        parameters:
+          command: >-
+            now=$(awk '$NF == "gxp-post-code" { print $2 }' /proc/interrupts);
+            echo $((now - ${IRQS_WARM%:*}))
+          expect:
+            - regex: '^(\d+)$'
+              ge: 10
+      - cmd: redfish
+        name: PostCodes log has entries
+        transport: *local
+        options:
+          on-failure: continue
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth: *rf_auth
+          validate: inventory
+          inventory:
+            retry: {timeout: 1m, interval: 5s}
+            rules:
+              - path: /redfish/v1/Systems/system/LogServices/PostCodes
+                collection: Entries
+                op: ge
+                value: "10"
+      - cmd: shell
+        name: Capture is enabled
+        transport: *bmc_ssh
+        options:
+          on-failure: continue
+        parameters:
+          command: 'v=$(devmem 0x800000be 16); echo "csr=$v en=$((v & 3))"'
+          expect:
+            - regex: 'en=(\d+)$'
+              eq: 3
