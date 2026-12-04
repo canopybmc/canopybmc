@@ -74,11 +74,23 @@ After a successful build, the `build/hpe-proliant-g11/tmp/deploy/images/hpe-prol
 directory will contain multiple firmware images with different GXP bootblock variants.
 Select the appropriate image for your target hardware:
 
-| Image | Target Systems |
-|-------|----------------|
-| `obmc-phosphor-image-hpe-proliant-g11.GXP2loader-t26x-sgn00.static.mtd` | RL300 systems |
-| `obmc-phosphor-image-hpe-proliant-g11.GXP2loader-t277-t280-t285-sgn00.static.mtd` | DL32x - DL38x systems (\*) |
-| `obmc-phosphor-image-hpe-proliant-g11.GXP2loader-t282-t288-sgn00.static.mtd` | DL32x - DL38x systems (\*) |
+| Image                                                                             | Target Systems        |
+| --------------------------------------------------------------------------------- | --------------------- |
+| `obmc-phosphor-image-hpe-proliant-g11.GXP2loader-t26x-sgn00.static.mtd`           | RL300 systems         |
+| `obmc-phosphor-image-hpe-proliant-g11.GXP2loader-t277-t280-t285-sgn00.static.mtd` | DL32x - DL38x systems |
+| `obmc-phosphor-image-hpe-proliant-g11.GXP2loader-t282-t288-sgn00.static.mtd`      | DL32x - DL38x systems |
 
-\* The exact mapping from bootblock to model and/or revision needs clarification.
-See [issue #95](https://github.com/canopybmc/canopybmc/issues/95)
+Before flashing OpenBMC via iLO, connect to the iLO via SSH and run
+`show /system1 asicid`, which will then print `iLO ASIC Type=XXX`. The ASIC Type
+mapping is as follows:
+
+| CLI Type | Image                |
+| -------- | -------------------- |
+| 003      | t26x-sgn00           |
+| 004      | t277-t280-t285-sgn00 |
+| 005      | t277-t280-t285-sgn00 |
+| 006      | t282-t288-sgn00      |
+
+Alternatively, you can also look on the laser marking of the iLO chip which
+should end with "Txxx" (e.g. on an ProLiant DL320 Gen11 it may be something like
+"BUY2-T288").
