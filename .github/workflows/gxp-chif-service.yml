@@ -1,0 +1,78 @@
+---
+name: HPE CHIF service
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/gxp-chif-service.yml"
+      - "meta-canopy/meta-hpe/meta-common/recipes-hpe/gxp-chif-service/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/gxp-chif-service.yml"
+      - "meta-canopy/meta-hpe/meta-common/recipes-hpe/gxp-chif-service/**"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: meta-canopy/meta-hpe/meta-common/recipes-hpe/gxp-chif-service/gxp-chif-service
+
+jobs:
+  check:
+    name: ${{ matrix.step }}
+    runs-on: ubuntu-latest
+    container:
+      image: public.ecr.aws/ubuntu/ubuntu:resolute
+    strategy:
+      fail-fast: false
+      matrix:
+        step:
+          - format
+          - gcc
+          - sanitize
+          - tidy
+    steps:
+      - name: Install dependencies
+        working-directory: /
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          LLVM_VERSION: "23"
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates cmake curl g++ git gnupg libgmock-dev \
+            libgtest-dev libsystemd-dev meson ninja-build \
+            nlohmann-json3-dev pkg-config python3-inflection \
+            python3-jsonschema python3-mako python3-yaml systemd-dev \
+            zlib1g-dev
+          # clang-format must match the version upstream OpenBMC CI uses.
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/${VERSION_CODENAME}/ llvm-toolchain-${VERSION_CODENAME}-${LLVM_VERSION} main" \
+            > /etc/apt/sources.list.d/llvm.list
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            "clang-${LLVM_VERSION}" "clang-format-${LLVM_VERSION}" \
+            "clang-tidy-${LLVM_VERSION}" "libclang-rt-${LLVM_VERSION}-dev"
+          for tool in clang clang++ clang-format clang-tidy run-clang-tidy; do
+            ln -sf "/usr/bin/${tool}-${LLVM_VERSION}" "/usr/local/bin/${tool}"
+          done
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run ${{ matrix.step }}
+        run: scripts/ci.sh "${{ matrix.step }}"
