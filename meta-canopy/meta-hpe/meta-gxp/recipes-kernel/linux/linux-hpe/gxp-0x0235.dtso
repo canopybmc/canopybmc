@@ -54,3 +54,7 @@
 		psu_phandle = <&psu1>, <&psu2>;
 	};
 };
+
+&ncsi_sideband_mux {
+	idle-states = <2>;
+};
