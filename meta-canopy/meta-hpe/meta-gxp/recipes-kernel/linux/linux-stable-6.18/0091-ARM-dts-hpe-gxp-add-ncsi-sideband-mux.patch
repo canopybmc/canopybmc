@@ -1,0 +1,36 @@
+From 008d74d604151e7866df31788f4a3863bf41fc1c Mon Sep 17 00:00:00 2001
+From: Michal Gorlas <michal.gorlas@9elements.com>
+Date: Wed, 9 Dec 2026 14:32:41 +0100
+Subject: [PATCH] ARM: dts: hpe-gxp: add NC-SI sideband mux
+
+By default sideband_sel is left in unasigned (0x00). NC-SI link then
+does not find a package or stalls on TX (depends on the board).
+
+Add an mmio-mux node for the sideband select in the xreg node. To be
+set per board via idle-states.
+
+Upstream-Status: Pending
+Signed-off-by: Michal Gorlas <michal.gorlas@9elements.com>
+---
+ arch/arm/boot/dts/hpe/hpe-gxp.dts | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/arch/arm/boot/dts/hpe/hpe-gxp.dts b/arch/arm/boot/dts/hpe/hpe-gxp.dts
+index 501cecfc1859..5269b1c4017a 100644
+--- a/arch/arm/boot/dts/hpe/hpe-gxp.dts
++++ b/arch/arm/boot/dts/hpe/hpe-gxp.dts
+@@ -207,6 +207,12 @@ i2c_mux_ctrl: mux-controller {
+ 					<0x88 0x00ff0000>,  /* 6: i2c6 mux select */
+ 					<0x88 0xff000000>;  /* 7: i2c7 mux select */
+ 			};
++			
++			ncsi_sideband_mux: mux-controller-1 {
++				compatible = "mmio-mux";
++				mux-control-cells = <0>;
++				mux-reg-masks = <0x40 0x00000003>;
++			};
+ 		};
+
+ 		fn2: fn2@80200000 {
+--
+2.56.1
