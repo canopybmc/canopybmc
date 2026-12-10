@@ -23,7 +23,7 @@ inline constexpr size_t maxEvNameLen = 32;
 inline constexpr size_t maxEvDataSize = 3966;
 inline constexpr uint32_t evFileMagic = 0x31535645; // "EVS1" LE
 
-inline constexpr uint32_t evSramTag = 0x54535645; // "EVST" LE
+inline constexpr uint32_t evSramTag = 0x54535645;   // "EVST" LE
 inline constexpr size_t evSramSlotSize = 0x11000;
 
 struct EvEntry
@@ -84,13 +84,15 @@ class EvStorage
         uint32_t sequence;
         uint32_t crc; // of the image only
         std::vector<uint8_t> image;
+        std::vector<EvEntry> entries;
     };
 
     std::vector<uint8_t> serialize() const;
-    static std::optional<std::vector<EvEntry>>
-        parse(std::span<const uint8_t> image);
+    static std::optional<std::vector<EvEntry>> parse(
+        std::span<const uint8_t> image);
 
-    std::optional<SramSlot> readSramSlot(int fd, size_t slot) const;
+    static std::optional<SramSlot> readSramSlot(int fd, off_t regionBase,
+                                                size_t slot);
     // Newest valid slot and the image CRC of the other one, if valid
     std::pair<std::optional<SramSlot>, std::optional<uint32_t>> loadSram();
     bool saveSram(std::span<const uint8_t> image);
@@ -101,13 +103,13 @@ class EvStorage
     bool saveAndNotify(std::string_view name);
     size_t serializedSize() const;
 
-    std::filesystem::path path_;
-    std::filesystem::path sramPath_;
-    std::optional<off_t> sramBase_;
-    uint32_t sramSequence_ = 0;
-    size_t sramNextSlot_ = 0;
-    std::vector<EvEntry> entries_;
-    std::vector<ChangeCallback> changeCallbacks_;
+    std::filesystem::path path;
+    std::filesystem::path sramPath;
+    std::optional<off_t> sramBase;
+    uint32_t sramSequence = 0;
+    size_t sramNextSlot = 0;
+    std::vector<EvEntry> entryList;
+    std::vector<ChangeCallback> changeCallbacks;
 };
 
 } // namespace chif

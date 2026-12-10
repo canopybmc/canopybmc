@@ -3,9 +3,10 @@
 #include "sram_regions.hpp"
 
 #include <endian.h>
-#include <mtd/mtd-user.h>
+#include <mtd/mtd-abi.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 #include <zlib.h>
 
@@ -14,9 +15,13 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <fstream>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -45,6 +50,7 @@ struct TableEntry
 std::optional<size_t> partitionSize(int fd)
 {
     mtd_info_user info{};
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
     if (ioctl(fd, MEMGETINFO, &info) == 0)
     {
         return info.size;
@@ -242,8 +248,8 @@ std::optional<SramRegion> claimSramRegion(int fd, uint32_t tag, size_t size)
         return std::nullopt;
     }
 
-    entries->push_back({tag, static_cast<uint32_t>(offset),
-                        static_cast<uint32_t>(size)});
+    entries->push_back(
+        {tag, static_cast<uint32_t>(offset), static_cast<uint32_t>(size)});
     if (!writeTable(fd, *entries))
     {
         lg2::error("SRAM: failed to write the region table");

@@ -40,15 +40,14 @@ struct I2cSegmentMapping
 };
 
 // Parse decompressed PlatDef records into I2C segment to CPLD mappings.
-[[nodiscard]] std::unordered_map<uint8_t, I2cSegmentMapping>
-    parseI2cSegments(const std::vector<uint8_t>& platDef);
+[[nodiscard]] std::unordered_map<uint8_t, I2cSegmentMapping> parseI2cSegments(
+    const std::vector<uint8_t>& platDef);
 
 // Build the final segment to kernel I2C bus mapping by combining
 // PlatDef segment data with the sysfs i2cmux topology. Returns a map
 // from BIOS segment ID to kernel bus number (e.g., segment 0x33 to
 // i2c-39).
-[[nodiscard]] std::unordered_map<uint8_t, int>
-    buildSegmentBusMap(
-        const std::unordered_map<uint8_t, I2cSegmentMapping>& segments);
+[[nodiscard]] std::unordered_map<uint8_t, int> buildSegmentBusMap(
+    const std::unordered_map<uint8_t, I2cSegmentMapping>& segments);
 
 } // namespace chif

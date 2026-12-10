@@ -2,15 +2,20 @@
 // Copyright (C) 2026 9elements GmbH
 #include "rom_service.hpp"
 
+#include "mdr_bridge.hpp"
+#include "packet.hpp"
+#include "smbios_writer.hpp"
+
 #include <phosphor-logging/lg2.hpp>
 
-#include <cstring>
+#include <cstdint>
+#include <span>
 
 namespace chif
 {
 
 RomService::RomService(SmbiosWriter& writer, MdrBridge* mdrBridge) :
-    writer_(writer), mdrBridge_(mdrBridge)
+    writer(writer), mdrBridge(mdrBridge)
 {}
 
 int RomService::handle(std::span<const uint8_t> request,
@@ -40,9 +45,13 @@ int RomService::handle(std::span<const uint8_t> request,
         case romCmdBlob:
             return handleBlob(hdr, request, response);
         default:
+        {
+            // lg2 takes a reference, which cannot bind to a packed field.
+            uint16_t command = hdr.command;
             lg2::warning("ROM: unknown command, dropping", "CMD", lg2::hex,
-                         static_cast<uint16_t>(hdr.command));
+                         command);
             return -1;
+        }
     }
 }
 
@@ -50,8 +59,9 @@ int RomService::handleBegin(const ChifPktHeader& reqHdr,
                             std::span<uint8_t> response)
 {
     lg2::info("ROM: begin SMBIOS reception");
-    writer_.begin();
-    // HPE reference: header-only response (8 bytes), no payload, no response bit
+    writer.begin();
+    // HPE reference: header-only response (8 bytes), no payload, no response
+    // bit
     return buildHeaderOnlyResponse(reqHdr, response);
 }
 
@@ -66,7 +76,7 @@ int RomService::handleRecord(const ChifPktHeader& reqHdr,
         return buildHeaderOnlyResponse(reqHdr, response);
     }
 
-    writer_.addRecord(data);
+    writer.addRecord(data);
     // HPE framework: default 8-byte header response for all ROM commands
     return buildHeaderOnlyResponse(reqHdr, response);
 }
@@ -75,9 +85,9 @@ int RomService::handleEnd(const ChifPktHeader& reqHdr,
                           std::span<uint8_t> response)
 {
     lg2::info("ROM: end SMBIOS reception, {SIZE} bytes accumulated", "SIZE",
-              writer_.dataSize());
+              writer.dataSize());
 
-    bool ok = writer_.finalize();
+    bool ok = writer.finalize();
     if (!ok)
     {
         lg2::error("ROM: SMBIOS finalization failed");
@@ -87,9 +97,9 @@ int RomService::handleEnd(const ChifPktHeader& reqHdr,
     int respSize = buildHeaderOnlyResponse(reqHdr, response);
 
     // Trigger smbios-mdr to parse the new data
-    if (ok && mdrBridge_)
+    if (ok && mdrBridge != nullptr)
     {
-        mdrBridge_->synchronize();
+        mdrBridge->synchronize();
     }
 
     return respSize;
@@ -108,7 +118,7 @@ int RomService::handleBlob(const ChifPktHeader& reqHdr,
     }
 
     lg2::info("ROM: blob received, {SIZE} bytes", "SIZE", data.size());
-    writer_.addRecord(data);
+    writer.addRecord(data);
     // HPE framework: default 8-byte header response for all ROM commands
     return buildHeaderOnlyResponse(reqHdr, response);
 }

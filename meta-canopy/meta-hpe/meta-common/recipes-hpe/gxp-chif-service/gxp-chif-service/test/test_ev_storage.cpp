@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 9elements GmbH
 
-#include "../src/ev_storage.hpp"
-#include "../src/sram_regions.hpp"
+#include "ev_storage.hpp"
+#include "sram_regions.hpp"
 
-#include <gtest/gtest.h>
+#include <sys/types.h>
+#include <unistd.h>
 
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
+#include <ios>
+#include <string>
 #include <vector>
+
+#include <gtest/gtest.h>
 
 using namespace chif;
 
@@ -28,8 +35,7 @@ class EvStorageTest : public ::testing::Test
         file = dir / "evs.dat";
         sram = dir / "sram.bin";
         // Fake SRAM partition, like a fresh board: all zero
-        std::ofstream(sram, std::ios::binary)
-            << std::string(sramSize, '\0');
+        std::ofstream(sram, std::ios::binary) << std::string(sramSize, '\0');
     }
 
     void TearDown() override
@@ -46,8 +52,7 @@ class EvStorageTest : public ::testing::Test
     {
         std::fstream f(sram, std::ios::binary | std::ios::in | std::ios::out);
         // The EV store is the first region on a fresh SRAM
-        f.seekp(static_cast<off_t>(sramTableSize + slot * evSramSlotSize) +
-                at);
+        f.seekp(static_cast<off_t>(sramTableSize + slot * evSramSlotSize) + at);
         char c = 0x5a;
         f.write(&c, 1);
     }
@@ -60,7 +65,7 @@ TEST_F(EvStorageTest, FreshStoreIsEmpty)
 {
     EvStorage evs(file, sram);
     EXPECT_EQ(evs.load(), 0);
-    EXPECT_EQ(evs.count(), 0u);
+    EXPECT_EQ(evs.count(), 0U);
 }
 
 TEST_F(EvStorageTest, SramCopySurvivesWithoutFile)
@@ -77,7 +82,7 @@ TEST_F(EvStorageTest, SramCopySurvivesWithoutFile)
 
     EvStorage evs(file, sram);
     ASSERT_EQ(evs.load(), 0);
-    ASSERT_EQ(evs.count(), 2u);
+    ASSERT_EQ(evs.count(), 2U);
     EXPECT_EQ(evs.getByName("CQHBOOTORDER")->data, bytes({1, 2, 3}));
     EXPECT_TRUE(fs::exists(file));
 }
@@ -93,13 +98,13 @@ TEST_F(EvStorageTest, FileIsMigratedToSram)
     {
         EvStorage evs(file, sram);
         ASSERT_EQ(evs.load(), 0);
-        EXPECT_EQ(evs.count(), 1u);
+        EXPECT_EQ(evs.count(), 1U);
     }
 
     fs::remove(file);
     EvStorage evs(file, sram);
     ASSERT_EQ(evs.load(), 0);
-    ASSERT_EQ(evs.count(), 1u);
+    ASSERT_EQ(evs.count(), 1U);
     EXPECT_EQ(evs.getByName("CQHMEM")->data, bytes({0x40, 0x60}));
 }
 
@@ -228,7 +233,7 @@ TEST_F(EvStorageTest, DeleteAllPersists)
 
     EvStorage evs(file, sram);
     ASSERT_EQ(evs.load(), 0);
-    EXPECT_EQ(evs.count(), 0u);
+    EXPECT_EQ(evs.count(), 0U);
 }
 
 TEST_F(EvStorageTest, DeleteAllEmptiesBothSlots)
@@ -246,7 +251,7 @@ TEST_F(EvStorageTest, DeleteAllEmptiesBothSlots)
 
     EvStorage evs(file, sram);
     ASSERT_EQ(evs.load(), 0);
-    EXPECT_EQ(evs.count(), 0u);
+    EXPECT_EQ(evs.count(), 0U);
 }
 
 TEST_F(EvStorageTest, CorruptFileWithoutSramFails)

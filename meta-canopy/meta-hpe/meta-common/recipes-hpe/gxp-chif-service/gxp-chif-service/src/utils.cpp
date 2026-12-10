@@ -3,11 +3,22 @@
 #include "utils.hpp"
 
 #include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 
+#include <sdbusplus/bus.hpp>
 #include <xyz/openbmc_project/ObjectMapper/common.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <cstdint>
+#include <exception>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
 
 using ObjectMapper = sdbusplus::common::xyz::openbmc_project::ObjectMapper;
 

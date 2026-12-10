@@ -2,6 +2,7 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace chif
@@ -29,23 +30,23 @@ struct IodIntf
 {
     uint32_t settings;
     uint32_t status;
-    uint32_t dhcp_options;
-    uint32_t dhcp_status;
+    uint32_t dhcpOptions;
+    uint32_t dhcpStatus;
     uint32_t ipaddr;
-    uint32_t ip_mask;
-    uint32_t gateway_ip;
-    uint32_t wins_ip[2];
-    uint32_t dns_ip[3];
-    uint32_t ntp_ip[2];
-    IodRoute route[3];
-    uint16_t vlan_id;
-    uint16_t QoS;
-    char host_name[63];
-    char domain_name[193];
-    uint8_t dhcp_params[64];
-    uint8_t dhcp_clientid_len;
-    uint8_t dhcp_clientid_value[16];
-    uint8_t reserved[75];
+    uint32_t ipMask;
+    uint32_t gatewayIp;
+    std::array<uint32_t, 2> winsIp;
+    std::array<uint32_t, 3> dnsIp;
+    std::array<uint32_t, 2> ntpIp;
+    std::array<IodRoute, 3> route;
+    uint16_t vlanId;
+    uint16_t qos;
+    std::array<char, 63> hostName;
+    std::array<char, 193> domainName;
+    std::array<uint8_t, 64> dhcpParams;
+    uint8_t dhcpClientidLen;
+    std::array<uint8_t, 16> dhcpClientidValue;
+    std::array<uint8_t, 75> reserved;
     uint32_t kernel;
 } __attribute__((packed));
 
@@ -59,12 +60,12 @@ struct IodCfg
     uint32_t sequence;
     uint32_t settings;
     uint8_t physel;
-    uint8_t sideband_sel;
+    uint8_t sidebandSel;
     uint8_t channel;
     uint8_t package;
-    uint8_t hidden_port;
-    uint8_t reserved[999];
-    IodIntf iface[2];
+    uint8_t hiddenPort;
+    std::array<uint8_t, 999> reserved;
+    std::array<IodIntf, 2> iface;
 } __attribute__((packed));
 
 static_assert(sizeof(IodCfg) == 2048, "IodCfg must be 2048 bytes");
@@ -75,37 +76,43 @@ struct Pkt8006
     IodCfg cfg;
 } __attribute__((packed));
 
+struct NicRoute
+{
+    uint32_t dest;
+    uint32_t gate;
+} __attribute__((packed));
+
 struct Pkt8063
 {
     uint32_t errorCode;
-    uint32_t nic_settings;
-    uint32_t nic_status;
-    uint32_t nic_ipaddr;
-    uint32_t nic_ip_mask;
-    uint8_t nic_mac_addr[6];
-    uint32_t nic_gateway_ip;
-    uint32_t nic_wins_ip[2];
-    uint32_t nic_dns_ip[3];
-    uint32_t dhcp_server_ip_address;
-    uint32_t dhcp_options;
-    uint32_t dhcp_status;
-    uint32_t front_nic_ipaddr;
-    uint32_t front_nic_ip_mask;
-    uint32_t front_settings;
-    struct
-    {
-        uint32_t dest;
-        uint32_t gate;
-    } route[3];
-    uint8_t nic_name[50];
-    uint8_t nic_domain_name[128];
+    uint32_t nicSettings;
+    uint32_t nicStatus;
+    uint32_t nicIpaddr;
+    uint32_t nicIpMask;
+    std::array<uint8_t, 6> nicMacAddr;
+    uint32_t nicGatewayIp;
+    // These are not 4-byte aligned, and std::array would access them through
+    // misaligned uint32_t references.
+    // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays)
+    uint32_t nicWinsIp[2];
+    uint32_t nicDnsIp[3];
+    // NOLINTEND(cppcoreguidelines-avoid-c-arrays)
+    uint32_t dhcpServerIpAddress;
+    uint32_t dhcpOptions;
+    uint32_t dhcpStatus;
+    uint32_t frontNicIpaddr;
+    uint32_t frontNicIpMask;
+    uint32_t frontSettings;
+    std::array<NicRoute, 3> route;
+    std::array<char, 50> nicName;
+    std::array<char, 128> nicDomainName;
 } __attribute__((packed));
 
 inline constexpr uint32_t nicSettingsDefault = 0x3;
 
 struct V6Addr
 {
-    uint8_t addr[16];
+    std::array<uint8_t, 16> addr;
     uint8_t prefix;
     uint8_t source;
     uint8_t state;
@@ -119,9 +126,9 @@ struct Pkt8120
     uint32_t errorCode;
     uint32_t v6options;
     uint32_t dhcpv6options;
-    V6Addr address[12];
-    uint32_t reserved1[5];
-    V6Addr dns[3];
+    std::array<V6Addr, 12> address;
+    std::array<uint32_t, 5> reserved1;
+    std::array<V6Addr, 3> dns;
     V6Addr gateway;
     V6Addr dest1;
     V6Addr gate1;
@@ -129,8 +136,8 @@ struct Pkt8120
     V6Addr gate2;
     V6Addr dest3;
     V6Addr gate3;
-    uint8_t post_disp_cfg;
-    uint8_t reserved2[31];
+    uint8_t postDispCfg;
+    std::array<uint8_t, 31> reserved2;
 } __attribute__((packed));
 
 static_assert(sizeof(Pkt8120) == 504, "Pkt8120 must be 504 bytes");

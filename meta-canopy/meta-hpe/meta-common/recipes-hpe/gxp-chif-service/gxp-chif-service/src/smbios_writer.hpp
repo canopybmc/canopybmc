@@ -2,6 +2,8 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <span>
@@ -26,7 +28,7 @@ static_assert(sizeof(MdrHeader) == 10, "MdrHeader must be 10 bytes");
 // SMBIOS 3.0 Entry Point (24 bytes), placed immediately after MDR header.
 struct Smbios3EntryPoint
 {
-    uint8_t anchorString[5]; // "_SM3_"
+    std::array<uint8_t, 5> anchorString; // "_SM3_"
     uint8_t checksum;
     uint8_t entryPointLength;
     uint8_t smbiosMajor;
@@ -42,7 +44,7 @@ static_assert(sizeof(Smbios3EntryPoint) == 24,
               "Smbios3EntryPoint must be 24 bytes");
 
 // Safety limits for host-provided data
-inline constexpr size_t maxSmbiosDataSize = 1024 * 1024; // 1 MiB
+inline constexpr size_t maxSmbiosDataSize = size_t{1024} * 1024; // 1 MiB
 inline constexpr uint32_t maxRecordsPerBlob = 1000;
 
 // Accumulates SMBIOS records and writes the final smbios2 file
@@ -51,8 +53,7 @@ class SmbiosWriter
 {
   public:
     // Directory where smbios files live (default: /var/lib/smbios/)
-    explicit SmbiosWriter(
-        std::filesystem::path dir = "/var/lib/smbios");
+    explicit SmbiosWriter(std::filesystem::path dir = "/var/lib/smbios");
 
     // Begin a new SMBIOS session and clear any accumulated records.
     void begin();
@@ -72,9 +73,9 @@ class SmbiosWriter
     std::filesystem::path outputPath() const;
 
   private:
-    std::filesystem::path dir_;
-    std::vector<uint8_t> records_;
-    uint8_t directoryVersion_{0};
+    std::filesystem::path dir;
+    std::vector<uint8_t> records;
+    uint8_t directoryVersion{0};
 
     // Compute the SMBIOS 3.0 EP checksum.
     static uint8_t computeChecksum(const Smbios3EntryPoint& ep);

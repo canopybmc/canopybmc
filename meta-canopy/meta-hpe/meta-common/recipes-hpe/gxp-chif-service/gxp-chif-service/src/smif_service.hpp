@@ -130,7 +130,7 @@ class SmifService : public ServiceHandler
     }
 
     void setSegmentBusMap(std::unordered_map<uint8_t, int> segmentBusMap);
-    void setPlatDef(std::vector<uint8_t> platDef);
+    void setPlatDef(std::vector<uint8_t> table);
 
   private:
     // EV command handlers
@@ -144,16 +144,17 @@ class SmifService : public ServiceHandler
                           std::span<const uint8_t> reqPayload,
                           std::span<uint8_t> response);
     int handleEvStats(const ChifPktHeader& hdr, std::span<uint8_t> response);
-    int handleEvState(const ChifPktHeader& hdr, std::span<uint8_t> response);
-    int handleGetEvAuthStatus(const ChifPktHeader& hdr,
-                              std::span<uint8_t> response);
+    static int handleEvState(const ChifPktHeader& hdr,
+                             std::span<uint8_t> response);
+    static int handleGetEvAuthStatus(const ChifPktHeader& hdr,
+                                     std::span<uint8_t> response);
 
     // Security state handlers
-    int handleSecurityStateGet(const ChifPktHeader& hdr,
-                               std::span<uint8_t> response);
-    int handleSecurityStateSet(const ChifPktHeader& hdr,
-                               std::span<const uint8_t> reqPayload,
-                               std::span<uint8_t> response);
+    static int handleSecurityStateGet(const ChifPktHeader& hdr,
+                                      std::span<uint8_t> response);
+    static int handleSecurityStateSet(const ChifPktHeader& hdr,
+                                      std::span<const uint8_t> reqPayload,
+                                      std::span<uint8_t> response);
 
     // I2C proxy handler
     int handleI2cProxy(const ChifPktHeader& hdr,
@@ -183,13 +184,13 @@ class SmifService : public ServiceHandler
                                    std::span<uint8_t> response,
                                    const EvEntry& ev);
 
-    sdbusplus::bus_t* bus_;
-    EvStorage* evStorage_;
-    std::unordered_map<uint8_t, int> segmentToBus_;
-    std::vector<uint8_t> platDef_;
-    std::string netInterface_;
-    std::string boardSerial_;
-    std::string productId_;
+    sdbusplus::bus_t* bus;
+    EvStorage* evStorage;
+    std::unordered_map<uint8_t, int> segmentToBus;
+    std::vector<uint8_t> platDef;
+    std::string netInterface;
+    std::string boardSerial;
+    std::string productId;
 };
 
 } // namespace chif

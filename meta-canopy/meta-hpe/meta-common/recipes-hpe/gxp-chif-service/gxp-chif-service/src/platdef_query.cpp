@@ -4,8 +4,10 @@
 #include "platdef_query.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <optional>
+#include <span>
 
 namespace chif
 {
@@ -44,7 +46,7 @@ std::optional<Record> recordAt(std::span<const uint8_t> platDef, size_t pos)
 }
 
 template <typename Fn>
-void forEachRecord(std::span<const uint8_t> platDef, Fn&& fn)
+void forEachRecord(std::span<const uint8_t> platDef, Fn fn)
 {
     size_t pos = 0;
     while (auto rec = recordAt(platDef, pos))
@@ -57,8 +59,7 @@ void forEachRecord(std::span<const uint8_t> platDef, Fn&& fn)
     }
 }
 
-std::optional<Record> findRecord(std::span<const uint8_t> platDef,
-                                 uint16_t id)
+std::optional<Record> findRecord(std::span<const uint8_t> platDef, uint16_t id)
 {
     std::optional<Record> found;
     forEachRecord(platDef, [&](const Record& rec) {
@@ -75,11 +76,11 @@ std::optional<Record> findRecord(std::span<const uint8_t> platDef,
 class ReplyWriter
 {
   public:
-    explicit ReplyWriter(PlatDefPacket& rsp) : rsp_(rsp) {}
+    explicit ReplyWriter(PlatDefPacket& rsp) : rsp(rsp) {}
 
     bool fits(size_t len) const
     {
-        return pos_ + len <= platDefDataSize;
+        return pos + len <= platDefDataSize;
     }
 
     // Append {recordId, offset} and length bytes of the record at offset.
@@ -91,28 +92,28 @@ class ReplyWriter
         if (offset < rec.bytes.size())
         {
             size_t n = std::min<size_t>(length, rec.bytes.size() - offset);
-            std::memcpy(rsp_.data + pos_, rec.bytes.data() + offset, n);
+            std::memcpy(rsp.data.data() + pos, rec.bytes.data() + offset, n);
         }
-        pos_ += length;
-        count_++;
+        pos += length;
+        count++;
     }
 
     void finish()
     {
-        rsp_.dataSize = static_cast<uint32_t>(pos_);
-        rsp_.count = count_;
+        rsp.dataSize = static_cast<uint32_t>(pos);
+        rsp.count = count;
     }
 
   private:
     void put16(uint16_t v)
     {
-        std::memcpy(rsp_.data + pos_, &v, sizeof(v));
-        pos_ += sizeof(v);
+        std::memcpy(rsp.data.data() + pos, &v, sizeof(v));
+        pos += sizeof(v);
     }
 
-    PlatDefPacket& rsp_;
-    size_t pos_ = 0;
-    uint16_t count_ = 0;
+    PlatDefPacket& rsp;
+    size_t pos = 0;
+    uint16_t count = 0;
 };
 
 constexpr size_t entryHeaderSize = 4;
@@ -120,7 +121,7 @@ constexpr size_t entryHeaderSize = 4;
 PlatDefDataRequest requestAt(const PlatDefPacket& req, size_t i)
 {
     PlatDefDataRequest r{};
-    std::memcpy(&r, req.data + i * sizeof(r), sizeof(r));
+    std::memcpy(&r, req.data.data() + i * sizeof(r), sizeof(r));
     return r;
 }
 
@@ -208,7 +209,8 @@ void queryPlatDef(std::span<const uint8_t> platDef, const PlatDefPacket& req,
     rsp.recordId = req.recordId;
 
     PlatDefRc rc = PlatDefRc::noMoreRecords;
-    if (req.op == platDefOpDownloadSpecific || req.op == platDefOpDownloadByType)
+    if (req.op == platDefOpDownloadSpecific ||
+        req.op == platDefOpDownloadByType)
     {
         if (platDef.empty())
         {
@@ -226,7 +228,7 @@ void queryPlatDef(std::span<const uint8_t> platDef, const PlatDefPacket& req,
 
     if (rc != PlatDefRc::ok)
     {
-        std::memset(rsp.data, 0, sizeof(rsp.data));
+        rsp.data.fill(0);
         rsp.dataSize = 0;
         rsp.count = 0;
     }

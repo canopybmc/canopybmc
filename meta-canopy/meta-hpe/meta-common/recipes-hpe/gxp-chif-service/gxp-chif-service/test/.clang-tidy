@@ -1,0 +1,5 @@
+---
+InheritParentConfig: true
+# gtest's ASSERT_* macros guard the optional accesses, which the check does
+# not understand.
+Checks: '-bugprone-unchecked-optional-access'

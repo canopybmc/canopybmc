@@ -2,10 +2,18 @@
 // Copyright (C) 2026 9elements GmbH
 #include "bios_config_service.hpp"
 
+#include "ev_storage.hpp"
 #include "utils.hpp"
 
 #include <phosphor-logging/lg2.hpp>
+#include <sdbusplus/bus.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace chif
@@ -25,12 +33,12 @@ uint16_t readLe16(std::span<const uint8_t> data, size_t offset)
 
 BiosConfigService::BiosConfigService(sdbusplus::bus_t& bus,
                                      EvStorage& evStorage) :
-    bus_(bus), evStorage_(evStorage)
+    bus(bus), evStorage(evStorage)
 {
     // Refresh whenever a boot-option EV changes (or on a bulk clear). Other
     // EV writes (e.g. CQHBOOTORDER from BootService) are ignored to avoid
     // needless republishing.
-    evStorage_.addChangeCallback([this](std::string_view name) {
+    evStorage.addChangeCallback([this](std::string_view name) {
         if (name.empty() || name.starts_with(bootOptionEvPrefix))
         {
             publish();
@@ -111,12 +119,12 @@ BiosConfigService::BiosAttribute BiosConfigService::makeStringAttribute(
 void BiosConfigService::publish()
 {
     lg2::debug("BIOS config: rebuilding boot options from {COUNT} EV(s)",
-               "COUNT", evStorage_.count());
+               "COUNT", evStorage.count());
 
     BaseBiosTable ours;
-    for (uint32_t i = 0; i < evStorage_.count(); ++i)
+    for (uint32_t i = 0; i < evStorage.count(); ++i)
     {
-        auto entry = evStorage_.getByIndex(i);
+        auto entry = evStorage.getByIndex(i);
         if (!entry)
         {
             continue;
@@ -144,14 +152,14 @@ void BiosConfigService::publish()
     }
 
     BaseBiosTable table = getBaseTable();
-    for (const auto& key : managedKeys_)
+    for (const auto& key : managedKeys)
     {
         table.erase(key);
     }
-    managedKeys_.clear();
+    managedKeys.clear();
     for (auto& [key, value] : ours)
     {
-        managedKeys_.insert(key);
+        managedKeys.insert(key);
         table[key] = std::move(value);
     }
 
@@ -161,13 +169,13 @@ void BiosConfigService::publish()
     }
 
     lg2::info("BIOS config: published {COUNT} boot option(s)", "COUNT",
-              managedKeys_.size());
+              managedKeys.size());
 }
 
 BiosConfigService::BaseBiosTable BiosConfigService::getBaseTable()
 {
     auto value = getProperty<BaseBiosTable>(
-        bus_, biosConfigService, Manager::instance_path, Manager::interface,
+        bus, biosConfigService, Manager::instance_path, Manager::interface,
         Manager::property_names::base_bios_table);
     if (!value)
     {
@@ -179,7 +187,7 @@ BiosConfigService::BaseBiosTable BiosConfigService::getBaseTable()
 
 bool BiosConfigService::setBaseTable(const BaseBiosTable& table)
 {
-    if (!setProperty(bus_, biosConfigService, Manager::instance_path,
+    if (!setProperty(bus, biosConfigService, Manager::instance_path,
                      Manager::interface,
                      Manager::property_names::base_bios_table, table))
     {

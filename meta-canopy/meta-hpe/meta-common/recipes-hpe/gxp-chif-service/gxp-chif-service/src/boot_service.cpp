@@ -3,12 +3,23 @@
 #include "boot_service.hpp"
 
 #include "bios_config_service.hpp"
+#include "ev_storage.hpp"
 #include "utils.hpp"
 
 #include <phosphor-logging/lg2.hpp>
+#include <sdbusplus/bus.hpp>
+#include <sdbusplus/message.hpp>
 #include <xyz/openbmc_project/Object/Enable/common.hpp>
 
 #include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 namespace chif
 {
@@ -27,23 +38,23 @@ constexpr auto oneTimeBootPath =
 } // namespace
 
 BootService::BootService(sdbusplus::bus_t& bus, EvStorage& evStorage) :
-    bus_(bus), evStorage_(evStorage)
+    bus(bus), evStorage(evStorage)
 {
     using Source = BootService::Source;
     using Mode = BootService::Mode;
 
-    matches_.emplace_back(bus_,
-                          rules::propertiesChanged(bootPath, Source::interface),
-                          [this](sdbusplus::message_t&) { syncEffective(); });
-    matches_.emplace_back(bus_,
-                          rules::propertiesChanged(bootPath, Mode::interface),
-                          [this](sdbusplus::message_t&) { syncEffective(); });
-    matches_.emplace_back(
-        bus_, rules::propertiesChanged(oneTimeBootPath, Enable::interface),
+    matches.emplace_back(bus,
+                         rules::propertiesChanged(bootPath, Source::interface),
+                         [this](sdbusplus::message_t&) { syncEffective(); });
+    matches.emplace_back(bus,
+                         rules::propertiesChanged(bootPath, Mode::interface),
+                         [this](sdbusplus::message_t&) { syncEffective(); });
+    matches.emplace_back(
+        bus, rules::propertiesChanged(oneTimeBootPath, Enable::interface),
         [this](sdbusplus::message_t&) { syncEffective(); });
 
     // The host deletes CQTBOOTNEXT once it consumes the one-time boot
-    evStorage_.addChangeCallback([this](std::string_view name) {
+    evStorage.addChangeCallback([this](std::string_view name) {
         onEvChanged(name);
     });
 
@@ -62,7 +73,7 @@ std::optional<uint16_t> BootService::optionNumber(std::string_view evName)
         return std::nullopt;
     }
     uint16_t value = 0;
-    auto* end = digits.data() + digits.size();
+    const auto* end = digits.data() + digits.size();
     auto [ptr, ec] = std::from_chars(digits.data(), end, value, 16);
     if (ec != std::errc{} || ptr != end)
     {
@@ -156,9 +167,9 @@ std::optional<uint16_t> BootService::resolveTarget(Sources source, Modes mode)
     }
 
     std::vector<std::pair<uint16_t, std::string>> options;
-    for (uint32_t i = 0; i < evStorage_.count(); ++i)
+    for (uint32_t i = 0; i < evStorage.count(); ++i)
     {
-        auto entry = evStorage_.getByIndex(i);
+        auto entry = evStorage.getByIndex(i);
         if (!entry)
         {
             continue;
@@ -189,7 +200,7 @@ std::optional<uint16_t> BootService::resolveTarget(Sources source, Modes mode)
 
 bool BootService::applyOneTime(uint16_t option)
 {
-    if (!evStorage_.set(bootNextEvName, encodeOption(option)))
+    if (!evStorage.set(bootNextEvName, encodeOption(option)))
     {
         lg2::error("One-time boot: failed to persist {EV}", "EV",
                    bootNextEvName);
@@ -201,7 +212,7 @@ bool BootService::applyOneTime(uint16_t option)
 
 bool BootService::applyPersistent(uint16_t option)
 {
-    auto entry = evStorage_.getByName(bootOrderEvName);
+    auto entry = evStorage.getByName(bootOrderEvName);
     if (!entry || entry->data.size() < 2)
     {
         lg2::error("Persistent boot: {EV} missing; cannot reorder "
@@ -211,7 +222,7 @@ bool BootService::applyPersistent(uint16_t option)
     }
 
     auto payload = reorderBootOrder(entry->data, option);
-    if (!evStorage_.set(bootOrderEvName, payload))
+    if (!evStorage.set(bootOrderEvName, payload))
     {
         lg2::error("Persistent boot: Failed to persist {EV}", "EV",
                    bootOrderEvName);
@@ -224,11 +235,11 @@ bool BootService::applyPersistent(uint16_t option)
 
 void BootService::clearOneTime()
 {
-    if (evStorage_.getByName(bootNextEvName))
+    if (evStorage.getByName(bootNextEvName))
     {
-        applyingOverride_ = true;
-        bool ok = evStorage_.del(bootNextEvName);
-        applyingOverride_ = false;
+        applyingOverride = true;
+        bool ok = evStorage.del(bootNextEvName);
+        applyingOverride = false;
         if (ok)
         {
             lg2::info("One-time boot override cleared");
@@ -242,7 +253,7 @@ void BootService::clearOneTime()
 
 void BootService::onEvChanged(std::string_view name)
 {
-    if (applyingOverride_)
+    if (applyingOverride)
     {
         return; // our own EV write
     }
@@ -250,7 +261,7 @@ void BootService::onEvChanged(std::string_view name)
     {
         return; // unrelated EV
     }
-    if (evStorage_.getByName(bootNextEvName))
+    if (evStorage.getByName(bootNextEvName))
     {
         return; // not consumed yet
     }
@@ -265,11 +276,11 @@ void BootService::onEvChanged(std::string_view name)
 
 void BootService::clearOverrideSettings()
 {
-    setProperty<Modes>(bus_, settingsService, bootPath, Mode::interface,
+    setProperty<Modes>(bus, settingsService, bootPath, Mode::interface,
                        Mode::property_names::boot_mode, Modes::Regular);
-    setProperty<Sources>(bus_, settingsService, bootPath, Source::interface,
+    setProperty<Sources>(bus, settingsService, bootPath, Source::interface,
                          Source::property_names::boot_source, Sources::Default);
-    setProperty<bool>(bus_, settingsService, oneTimeBootPath, Enable::interface,
+    setProperty<bool>(bus, settingsService, oneTimeBootPath, Enable::interface,
                       Enable::property_names::enabled, false);
 }
 
@@ -307,7 +318,7 @@ void BootService::syncEffective()
 
 BootService::Sources BootService::getBootSource(const std::string& path)
 {
-    auto value = getProperty<Sources>(bus_, settingsService, path.c_str(),
+    auto value = getProperty<Sources>(bus, settingsService, path.c_str(),
                                       Source::interface,
                                       Source::property_names::boot_source);
     if (!value)
@@ -321,7 +332,7 @@ BootService::Sources BootService::getBootSource(const std::string& path)
 BootService::Modes BootService::getBootMode(const std::string& path)
 {
     auto value =
-        getProperty<Modes>(bus_, settingsService, path.c_str(), Mode::interface,
+        getProperty<Modes>(bus, settingsService, path.c_str(), Mode::interface,
                            Mode::property_names::boot_mode);
     if (!value)
     {
@@ -334,7 +345,7 @@ BootService::Modes BootService::getBootMode(const std::string& path)
 bool BootService::getOneTimeEnabled()
 {
     auto value =
-        getProperty<bool>(bus_, settingsService, oneTimeBootPath,
+        getProperty<bool>(bus, settingsService, oneTimeBootPath,
                           Enable::interface, Enable::property_names::enabled);
     if (!value)
     {
