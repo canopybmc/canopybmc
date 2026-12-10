@@ -101,4 +101,5 @@ SRC_URI:append = " \
     file://0089-ARM-dts-hpe-gxp-add-nvram-partitions.patch \
     file://0090-i2c-gxp-support-SMBus-block-read-I2C_M_RECV_LEN.patch \
     file://0091-ARM-dts-hpe-gxp-add-ncsi-sideband-mux.patch \
+    file://0092-i2c-gxp-clear-stray-master-events-and-abort-on-timeo.patch \
     "

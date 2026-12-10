@@ -1,0 +1,179 @@
+name: "CHIF: EV Store Survives a Fresh BMC"
+description: >-
+  The EV store must survive the loss of the file on rwfs, as happens
+  after flashing a new BMC image, because the copy in BMC SRAM is
+  used. A missing store makes the host apply defaults and drop its
+  boot order. Checks that the SRAM starts with the region table and
+  holds the EV store region. Removes /var/lib/chif/evs.dat, restarts
+  the CHIF service, checks that the same number of EVs is loaded from
+  SRAM, then power-cycles the host and checks that this POST does not
+  report a policy change. Requires an earlier POST that wrote EVs.
+  Slow: it waits for a full POST.
+
+defaults:
+  transport: &bmc_ssh
+    proto: ssh
+    options:
+      host: "[[attributes.BMC]]"
+      user: "root"
+      password: "[[attributes.BMCPassword]]"
+
+stages:
+  - name: EV Store In SRAM
+    steps:
+      - cmd: shell
+        name: Store has entries from an earlier POST
+        transport: *bmc_ssh
+        parameters:
+          command: >-
+            systemctl restart xyz.openbmc_project.GxpChif.service && sleep 3 &&
+            journalctl -u xyz.openbmc_project.GxpChif.service -b --no-pager |
+            grep 'EV storage: loaded' | tail -n 1 |
+            sed -n 's/.*loaded \([0-9]*\) entries.*/\1/p' | tee /tmp/ev-count
+          expect:
+            - regex: "^[1-9][0-9]*$"
+
+      - cmd: shell
+        name: Store is loaded from SRAM after a restart
+        transport: *bmc_ssh
+        parameters:
+          command: >-
+            systemctl restart xyz.openbmc_project.GxpChif.service && sleep 3 &&
+            journalctl -u xyz.openbmc_project.GxpChif.service -b --no-pager |
+            grep 'EV storage: loaded' | tail -n 1
+          expect:
+            - regex: "entries from SRAM$"
+
+      - cmd: shell
+        name: SRAM holds the region table with the EV store region
+        transport: *bmc_ssh
+        parameters:
+          command: >-
+            echo "$(head -c 4 /dev/mtd/nvram)
+            $(head -c 16 /dev/mtd/nvram | tail -c 4)"
+          expect:
+            - regex: "^CNPY EVST$"
+
+  - name: Simulate A Fresh BMC
+    steps:
+      - cmd: shell
+        name: Remove the EV file and restart the CHIF service
+        transport: *bmc_ssh
+        parameters:
+          command: >-
+            systemctl stop xyz.openbmc_project.GxpChif.service &&
+            rm -f /var/lib/chif/evs.dat &&
+            systemctl start xyz.openbmc_project.GxpChif.service && sleep 3 &&
+            echo restarted
+          expect:
+            - regex: "^restarted$"
+
+      - cmd: shell
+        name: Same number of EVs restored from SRAM
+        transport: *bmc_ssh
+        parameters:
+          command: >-
+            now=$(journalctl -u xyz.openbmc_project.GxpChif.service -b --no-pager |
+            grep 'EV storage: loaded' | tail -n 1 |
+            sed -n 's/.*loaded \([0-9]*\) entries from SRAM.*/\1/p');
+            [ "$now" = "$(cat /tmp/ev-count)" ] && echo "restored $now" ||
+            echo "expected $(cat /tmp/ev-count), got '${now}'"
+          expect:
+            - regex: "^restored [1-9][0-9]*$"
+
+      - cmd: shell
+        name: EV file is written again
+        transport: *bmc_ssh
+        parameters:
+          command: "test -s /var/lib/chif/evs.dat && echo present"
+          expect:
+            - regex: "^present$"
+
+  - name: POST With The Restored Store
+    steps:
+      - cmd: shell
+        name: Record console position
+        transport: *bmc_ssh
+        parameters:
+          command: >-
+            stat -c %s /var/log/obmc-console.log > /tmp/ev-console-start &&
+            rm -f /var/lib/smbios/smbios2 && echo ok
+          expect:
+            - regex: "^ok$"
+
+      - cmd: shell
+        name: Send Power On
+        transport: &local
+          proto: local
+        parameters:
+          command: >-
+            curl -sk -u root:[[attributes.BMCPassword]]
+            -X POST -H 'Content-Type: application/json'
+            -d '{"ResetType":"On"}'
+            -o /dev/null -w '%{http_code}'
+            https://[[attributes.BMC]]/redfish/v1/Systems/system/Actions/ComputerSystem.Reset
+          expect:
+            - regex: "^(200|204)$"
+
+      - cmd: shell
+        name: Wait for SMBIOS transfer
+        transport: *bmc_ssh
+        options:
+          timeout: 15m
+        parameters:
+          command: >-
+            while [ ! -f /var/lib/smbios/smbios2 ] ||
+                  [ $(stat -c %s /var/lib/smbios/smbios2 2>/dev/null || echo 0) -le 1000 ];
+            do sleep 1; done;
+            echo "SMBIOS ready"
+          expect:
+            - regex: "SMBIOS ready"
+
+      - cmd: shell
+        name: No policy change in this POST
+        transport: *bmc_ssh
+        parameters:
+          command: >-
+            start=$(cat /tmp/ev-console-start);
+            [ "$(stat -c %s /var/log/obmc-console.log)" -ge "$start" ] || start=0;
+            tail -c +$((start + 1)) /var/log/obmc-console.log |
+            grep -c -i 'policy configuration updated' || true
+          expect:
+            - regex: "^0$"
+  - name: BMC collection on failure
+    on-failure: continue
+    run-condition: failure
+    steps:
+      - cmd: redfish
+        name: Collect a BMC dump
+        transport: *local
+        options:
+          timeout: 15m
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth:
+            user: root
+            password: "[[attributes.BMCPassword]]"
+          validate: request
+          request:
+            method: POST
+            path: /redfish/v1/Managers/bmc/LogServices/Dump/Actions/LogService.CollectDiagnosticData
+            body: { DiagnosticDataType: Manager }
+            status: [200, 202]
+            task: { wait: 10m, interval: 5s }
+
+      - cmd: shell
+        name: Upload the newest BMC dump to the firmware team
+        transport: *local
+        options:
+          timeout: 10m
+        parameters:
+          command: |
+            b=https://[[attributes.BMC]]
+            e=$(curl -fsSk -u root:[[attributes.BMCPassword]] $b/redfish/v1/Managers/bmc/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u root:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
+            curl -fsSk -u root:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
+          expect:
+            - regex: '"uuid":"[0-9a-f-]{36}"'

@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace chif
 {
@@ -110,7 +111,7 @@ inline constexpr uint16_t smifCmdPlatDefV2Download = 0x0206;
 inline constexpr uint16_t smifCmdPlatDefV2End = 0x0207;
 
 // ---------------------------------------------------------------------------
-// SmifService — handler for service_id 0x00.
+// SmifService: handler for service_id 0x00.
 // ---------------------------------------------------------------------------
 class SmifService : public ServiceHandler
 {
@@ -129,6 +130,7 @@ class SmifService : public ServiceHandler
     }
 
     void setSegmentBusMap(std::unordered_map<uint8_t, int> segmentBusMap);
+    void setPlatDef(std::vector<uint8_t> platDef);
 
   private:
     // EV command handlers
@@ -170,7 +172,7 @@ class SmifService : public ServiceHandler
     int handleIPv6Config(const ChifPktHeader& hdr, std::span<uint8_t> response);
 
     static std::string readDtString(const char* path);
-    // "HPE ProLiant DL365 Gen11" -> "DL365G11"
+    // Maps "HPE ProLiant DL365 Gen11" to "DL365G11".
     static std::string deriveShortProductId(const std::string& model);
 
     // Response helpers
@@ -184,6 +186,7 @@ class SmifService : public ServiceHandler
     sdbusplus::bus_t* bus_;
     EvStorage* evStorage_;
     std::unordered_map<uint8_t, int> segmentToBus_;
+    std::vector<uint8_t> platDef_;
     std::string netInterface_;
     std::string boardSerial_;
     std::string productId_;

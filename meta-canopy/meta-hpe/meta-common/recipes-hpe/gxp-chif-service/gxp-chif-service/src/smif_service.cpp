@@ -2,6 +2,8 @@
 // Copyright (C) 2026 9elements GmbH
 #include "smif_service.hpp"
 
+#include "platdef_query.hpp"
+
 #include <fcntl.h>
 #include <linux/i2c-dev.h>
 #include <linux/i2c.h>
@@ -16,6 +18,7 @@
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <memory>
 #include <span>
 #include <string_view>
 
@@ -53,7 +56,7 @@ std::string SmifService::deriveShortProductId(const std::string& model)
         s.erase(0, prefix.size());
     }
 
-    // " Gen11" -> "G11", " Gen12" -> "G12"
+    // " Gen11" becomes "G11", " Gen12" becomes "G12".
     auto genPos = s.find(" Gen");
     if (genPos != std::string::npos)
     {
@@ -87,6 +90,11 @@ SmifService::SmifService(sdbusplus::bus_t* bus, EvStorage* evStorage,
 
     lg2::info("Platform serial: {SN}, product ID: {PID}", "SN", boardSerial_,
               "PID", productId_);
+}
+
+void SmifService::setPlatDef(std::vector<uint8_t> platDef)
+{
+    platDef_ = std::move(platDef);
 }
 
 void SmifService::setSegmentBusMap(
@@ -359,7 +367,7 @@ int SmifService::handleEvState(const ChifPktHeader& hdr,
 int SmifService::handleGetEvAuthStatus(const ChifPktHeader& hdr,
                                        std::span<uint8_t> response)
 {
-    // Return "all authenticated" — matches HPE's OpenBMC behavior.
+    // Return "all authenticated", matching HPE's OpenBMC behavior.
     // HPE returns hardcoded values without performing real verification.
     // pkt_812d is 124 bytes of payload.
     constexpr size_t authPayloadSize = 124;
@@ -571,30 +579,31 @@ int SmifService::handleI2cProxy(const ChifPktHeader& hdr,
 // PlatDef v1 download handler (0x0200)
 // ---------------------------------------------------------------------------
 
-static constexpr uint32_t platDefNoMoreRecords = 6;
-
-// PlatDef v1 download response payload: 4024 bytes per HPE CHIF protocol.
-// Layout: [errorCode u32][recordCount u32][recordData 4016].
-static constexpr size_t platDefPayloadSize = 4024;
-static constexpr auto platDefRespSize =
-    static_cast<uint16_t>(sizeof(ChifPktHeader) + platDefPayloadSize);
-
 int SmifService::handlePlatDefDownload(const ChifPktHeader& hdr,
-                                       std::span<const uint8_t> /*reqPayload*/,
+                                       std::span<const uint8_t> reqPayload,
                                        std::span<uint8_t> response)
 {
-    if (response.size() < platDefRespSize)
+    constexpr auto respSize =
+        static_cast<uint16_t>(sizeof(ChifPktHeader) + sizeof(PlatDefPacket));
+    if (response.size() < respSize)
     {
         return buildSimpleResponse(hdr, response, 1);
     }
 
-    std::fill_n(response.data(), platDefRespSize, uint8_t{0});
-    initResponse(response, hdr, platDefRespSize);
+    auto req = std::make_unique<PlatDefPacket>();
+    std::memcpy(req.get(), reqPayload.data(),
+                std::min(reqPayload.size(), sizeof(PlatDefPacket)));
 
-    auto resp = responsePayload(response);
-    std::memcpy(resp.data(), &platDefNoMoreRecords,
-                sizeof(platDefNoMoreRecords));
-    return platDefRespSize;
+    auto rsp = std::make_unique<PlatDefPacket>();
+    queryPlatDef(platDef_, *req, *rsp);
+    auto rc = static_cast<PlatDefRc>(rsp->errorCode);
+    if (rc == PlatDefRc::busy || rc == PlatDefRc::badRequest)
+    {
+        lg2::warning("PlatDef: op {OP} failed with {RC}", "OP", req->op, "RC",
+                     rsp->errorCode);
+    }
+
+    return emitResponse(hdr, response, *rsp);
 }
 
 // ---------------------------------------------------------------------------
@@ -629,7 +638,7 @@ int SmifService::handleSecurityStateSet(const ChifPktHeader& hdr,
                                         std::span<const uint8_t> reqPayload,
                                         std::span<uint8_t> response)
 {
-    // BIOS sends its security state value -- accept and log it.
+    // The BIOS sends its security state value. Accept and log it.
     uint32_t secState = 0;
     if (reqPayload.size() >= sizeof(secState))
     {
@@ -712,7 +721,7 @@ int SmifService::handleFieldAccess(const ChifPktHeader& hdr,
 }
 
 // ---------------------------------------------------------------------------
-// SmifService::handle — main dispatch
+// SmifService::handle: main dispatch
 // ---------------------------------------------------------------------------
 int SmifService::handle(std::span<const uint8_t> request,
                         std::span<uint8_t> response)

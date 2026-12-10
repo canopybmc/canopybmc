@@ -11,6 +11,7 @@
 #include "rom_service.hpp"
 #include "smbios_writer.hpp"
 #include "smif_service.hpp"
+#include "sram_regions.hpp"
 
 #include <fcntl.h>
 #include <systemd/sd-event.h>
@@ -19,6 +20,9 @@
 #include <phosphor-logging/lg2.hpp>
 #include <sdbusplus/bus.hpp>
 #include <sdbusplus/bus/match.hpp>
+#include <sdbusplus/server/object.hpp>
+#include <xyz/openbmc_project/Common/FactoryReset/server.hpp>
+#include <xyz/openbmc_project/Common/error.hpp>
 
 #include <cerrno>
 #include <csignal>
@@ -26,14 +30,41 @@
 #include <memory>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace
 {
 constexpr auto chifDevice = "/dev/chif24";
 constexpr auto dbusName = "xyz.openbmc_project.GxpChif";
 constexpr auto inventoryPathPrefix = "/xyz/openbmc_project/inventory/";
+constexpr auto evStorePath = "/xyz/openbmc_project/chif/ev_store";
 
-std::unordered_map<uint8_t, int> loadSegmentBusMap(sdbusplus::bus_t& bus)
+using FactoryResetObject = sdbusplus::server::object_t<
+    sdbusplus::server::xyz::openbmc_project::common::FactoryReset>;
+
+// Lets other services, e.g. the CMOS reset, empty the EV store.
+class EvStoreObject : public FactoryResetObject
+{
+  public:
+    EvStoreObject(sdbusplus::bus_t& bus, chif::EvStorage& evStorage) :
+        FactoryResetObject(bus, evStorePath), evStorage_(evStorage)
+    {}
+
+    void reset() override
+    {
+        lg2::info("EV storage: factory reset requested over D-Bus");
+        if (!evStorage_.deleteAll())
+        {
+            throw sdbusplus::error::xyz::openbmc_project::common::
+                InternalFailure();
+        }
+    }
+
+  private:
+    chif::EvStorage& evStorage_;
+};
+
+std::vector<uint8_t> loadPlatDef(sdbusplus::bus_t& bus)
 {
     auto platformId = chif::readPlatformId(bus);
     if (!platformId)
@@ -41,13 +72,23 @@ std::unordered_map<uint8_t, int> loadSegmentBusMap(sdbusplus::bus_t& bus)
         return {};
     }
 
-    auto platDefBlob = chif::extractPlatDef(platformId);
-    if (platDefBlob.empty())
+    return chif::extractPlatDef(platformId);
+}
+
+// Returns true once the PlatDef and the segment map are in place.
+bool installPlatDef(sdbusplus::bus_t& bus, chif::SmifService& smif)
+{
+    auto platDef = loadPlatDef(bus);
+    if (platDef.empty())
     {
-        return {};
+        return false;
     }
 
-    return chif::buildSegmentBusMap(chif::parseI2cSegments(platDefBlob));
+    auto map = chif::buildSegmentBusMap(chif::parseI2cSegments(platDef));
+    bool complete = !map.empty();
+    smif.setSegmentBusMap(std::move(map));
+    smif.setPlatDef(std::move(platDef));
+    return complete;
 }
 
 int onTerminate(sd_event_source* source, const struct signalfd_siginfo* /*si*/,
@@ -123,13 +164,20 @@ int main()
     // Create service components
     chif::SmbiosWriter smbiosWriter;
     chif::MdrBridge mdrBridge(bus);
-    chif::EvStorage evStorage;
+    auto evSram = chif::findSramDevice();
+    if (evSram.empty())
+    {
+        lg2::warning("No SRAM partition for the EV store, using the file only");
+    }
+    chif::EvStorage evStorage("/var/lib/chif/evs.dat", evSram);
     if (evStorage.load() < 0)
     {
         lg2::warning("EV storage failed to load, starting with empty store");
     }
 
-    // Boot configuration bridges (D-Bus <-> EV store).
+    EvStoreObject evStoreObject(bus, evStorage);
+
+    // Boot configuration bridges between D-Bus and the EV store.
     chif::BootService bootService(bus, evStorage);
     chif::BiosConfigService biosConfigService(bus, evStorage);
 
@@ -137,11 +185,9 @@ int main()
     chif::ChifDaemon daemon(std::move(channel));
     daemon.registerHandler(
         std::make_unique<chif::RomService>(smbiosWriter, &mdrBridge));
-    auto segmentBusMap = loadSegmentBusMap(bus);
-    bool segmentMapLoaded = !segmentBusMap.empty();
-    auto smifService = std::make_unique<chif::SmifService>(
-        &bus, &evStorage, std::move(segmentBusMap));
+    auto smifService = std::make_unique<chif::SmifService>(&bus, &evStorage);
     auto* smif = smifService.get();
+    bool platDefLoaded = installPlatDef(bus, *smif);
     daemon.registerHandler(std::move(smifService));
     daemon.registerHandler(std::make_unique<chif::HealthService>());
 
@@ -149,16 +195,10 @@ int main()
         bus,
         sdbusplus::bus::match::rules::interfacesAdded() +
             sdbusplus::bus::match::rules::argNpath(0, inventoryPathPrefix),
-        [&bus, smif, &segmentMapLoaded](sdbusplus::message_t&) {
-            if (segmentMapLoaded)
+        [&bus, smif, &platDefLoaded](sdbusplus::message_t&) {
+            if (!platDefLoaded)
             {
-                return;
-            }
-            auto map = loadSegmentBusMap(bus);
-            if (!map.empty())
-            {
-                smif->setSegmentBusMap(std::move(map));
-                segmentMapLoaded = true;
+                platDefLoaded = installPlatDef(bus, *smif);
             }
         });
 

@@ -54,15 +54,15 @@ class SmbiosWriter
     explicit SmbiosWriter(
         std::filesystem::path dir = "/var/lib/smbios");
 
-    // Begin a new SMBIOS session — clears any accumulated records.
+    // Begin a new SMBIOS session and clear any accumulated records.
     void begin();
 
     // Append a single SMBIOS record (raw bytes including type/length/handle
     // header and trailing double-null terminator).
     void addRecord(std::span<const uint8_t> record);
 
-    // Finalize: construct SMBIOS 3.0 EP + MDR header, write the smbios2
-    // file atomically (write temp, rename). Returns true on success.
+    // Finalize: construct the SMBIOS 3.0 EP and MDR header, and write the
+    // smbios2 file atomically (write temp, rename). Returns true on success.
     bool finalize();
 
     // Get the total accumulated data size (all records).

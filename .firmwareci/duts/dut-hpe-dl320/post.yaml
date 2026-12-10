@@ -2,7 +2,7 @@ post-stage:
   # Allowed to fail
   - cmd: shell
     name: Power off host via Redfish
-    transport:
+    transport: &local
       proto: local
     parameters:
       command: >-
@@ -33,8 +33,7 @@ post-stage:
     options:
       timeout: 10s
       on-failure: continue
-    transport:
-      proto: local
+    transport: *local
     parameters:
       host: "[[attributes.BMC]]"
       auth:
@@ -59,12 +58,18 @@ post-stage:
       recursive: true
 
   - cmd: shell
-    name: Flash original NVRAM to DUT
+    name: Flash host-reserved to DUT
     options:
       on-failure: continue
     transport: *bmc_ssh
     parameters:
-      command: "flashcp -v /tmp/[[storage.dl320g11_nvram.rom]] /dev/mtd/host-reserved"
+      command: "flashcp -v /tmp/[[storage.dl320g11_nvram.host_reserved]] /dev/mtd/host-reserved"
+
+  - cmd: shell
+    name: Flash nvram to DUT
+    transport: *bmc_ssh
+    parameters:
+      command: "flashcp -v /tmp/[[storage.dl320g11_nvram.nvram]] /dev/mtd/nvram"
 
   - cmd: dutctl
     name: Power off DUT

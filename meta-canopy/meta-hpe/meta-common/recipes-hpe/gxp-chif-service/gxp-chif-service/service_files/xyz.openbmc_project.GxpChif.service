@@ -4,6 +4,7 @@ After=dbus.service dev-chif24.device xyz.openbmc_project.EntityManager.service
 Wants=xyz.openbmc_project.EntityManager.service
 Requires=dbus.service
 BindsTo=dev-chif24.device
+StartLimitBurst=5
 
 [Service]
 ExecStart=/usr/bin/chif
@@ -17,6 +18,7 @@ StateDirectory=smbios chif
 ProtectSystem=strict
 ProtectHome=yes
 DeviceAllow=/dev/chif24 rw
+DeviceAllow=char-mtd rw
 PrivateTmp=yes
 NoNewPrivileges=yes
 ProtectKernelTunables=yes

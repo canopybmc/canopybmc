@@ -48,8 +48,10 @@ src_files = files(
     'src/net_config.cpp',
     'src/health_service.cpp',
     'src/ev_storage.cpp',
+    'src/sram_regions.cpp',
     'src/uefi_fv.cpp',
     'src/platdef_extract.cpp',
+    'src/platdef_query.cpp',
     'src/rom_service.cpp',
     'src/smbios_writer.cpp',
     'src/mdr_bridge.cpp',
@@ -76,10 +78,12 @@ if get_option('tests').enabled()
 
     test_src_common = files(
         'src/smif_service.cpp',
+        'src/platdef_query.cpp',
         'src/smif_network.cpp',
         'src/net_config.cpp',
         'src/health_service.cpp',
         'src/ev_storage.cpp',
+        'src/sram_regions.cpp',
         'src/rom_service.cpp',
         'src/smbios_writer.cpp',
         'src/mdr_bridge.cpp',
@@ -100,6 +104,7 @@ if get_option('tests').enabled()
             phosphor_dbus_dep,
             phosphor_logging_dep,
             systemd_dep,
+            zlib_dep,
         ],
     )
     test('packet', test_packet)
@@ -115,6 +120,7 @@ if get_option('tests').enabled()
             phosphor_dbus_dep,
             phosphor_logging_dep,
             systemd_dep,
+            zlib_dep,
         ],
     )
     test('smbios_writer', test_smbios_writer)
@@ -130,6 +136,7 @@ if get_option('tests').enabled()
             phosphor_dbus_dep,
             phosphor_logging_dep,
             systemd_dep,
+            zlib_dep,
         ],
     )
     test('rom_service', test_rom_service)
@@ -145,6 +152,7 @@ if get_option('tests').enabled()
             phosphor_dbus_dep,
             phosphor_logging_dep,
             systemd_dep,
+            zlib_dep,
         ],
     )
     test('boot_service', test_boot_service)
@@ -160,7 +168,59 @@ if get_option('tests').enabled()
             phosphor_dbus_dep,
             phosphor_logging_dep,
             systemd_dep,
+            zlib_dep,
         ],
     )
     test('bios_config_service', test_bios_config_service)
+
+    test_health_service = executable(
+        'test_health_service',
+        'test/test_health_service.cpp',
+        test_src_common,
+        dependencies: [
+            gtest_dep,
+            gtest_main_dep,
+            sdbusplus_dep,
+            phosphor_dbus_dep,
+            phosphor_logging_dep,
+            systemd_dep,
+            zlib_dep,
+        ],
+    )
+    test('health_service', test_health_service)
+
+    test_platdef_query = executable(
+        'test_platdef_query',
+        'test/test_platdef_query.cpp',
+        'src/platdef_query.cpp',
+        dependencies: [gtest_dep, gtest_main_dep],
+    )
+    test('platdef_query', test_platdef_query)
+
+    test_ev_storage = executable(
+        'test_ev_storage',
+        'test/test_ev_storage.cpp',
+        'src/ev_storage.cpp',
+        'src/sram_regions.cpp',
+        dependencies: [
+            gtest_dep,
+            gtest_main_dep,
+            phosphor_logging_dep,
+            zlib_dep,
+        ],
+    )
+    test('ev_storage', test_ev_storage)
+
+    test_sram_regions = executable(
+        'test_sram_regions',
+        'test/test_sram_regions.cpp',
+        'src/sram_regions.cpp',
+        dependencies: [
+            gtest_dep,
+            gtest_main_dep,
+            phosphor_logging_dep,
+            zlib_dep,
+        ],
+    )
+    test('sram_regions', test_sram_regions)
 endif

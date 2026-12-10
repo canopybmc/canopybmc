@@ -15,9 +15,9 @@ Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
  meson.build                 |   5 ++
  meson.options               |   1 +
  platform.hpp.in             |   1 +
- platforms/hpe/gxp.cpp       | 116 ++++++++++++++++++++++++++++++++++++
+ platforms/hpe/gxp.cpp       |  92 ++++++++++++++++++++++++++++++++++++++++
  platforms/hpe/platforms.hpp |  15 +++++
- 5 files changed, 138 insertions(+)
+ 5 files changed, 114 insertions(+)
  create mode 100644 platforms/hpe/gxp.cpp
  create mode 100644 platforms/hpe/platforms.hpp
 
@@ -66,7 +66,7 @@ new file mode 100644
 index 0000000..65faddc
 --- /dev/null
 +++ b/platforms/hpe/gxp.cpp
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,92 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// SPDX-FileCopyrightText: Copyright OpenBMC Authors
 +
@@ -75,36 +75,27 @@ index 0000000..65faddc
 +
 +#include <systemd/sd-daemon.h>
 +
-+#include <sdbusplus/asio/connection.hpp>
++#include <sdbusplus/bus.hpp>
 +
 +#include <chrono>
-+#include <filesystem>
++#include <cstdlib>
 +#include <format>
-+#include <fstream>
-+#include <iostream>
 +#include <string_view>
 +
 +namespace hpe
 +{
 +
 +constexpr const auto nvramPath = "/dev/mtd/host-reserved";
-+constexpr const auto chifEvsPath = "/var/lib/chif/evs.dat";
-+constexpr const auto chifSvc = "xyz.openbmc_project.GxpChif.service";
 +
-+constexpr const auto systemdService = "org.freedesktop.systemd1";
-+constexpr const auto systemdObjPath = "/org/freedesktop/systemd1";
-+constexpr const auto systemdManagerInterface =
-+    "org.freedesktop.systemd1.Manager";
++constexpr const auto chifService = "xyz.openbmc_project.GxpChif";
++constexpr const auto chifEvStorePath = "/xyz/openbmc_project/chif/ev_store";
++constexpr const auto factoryResetInterface =
++    "xyz.openbmc_project.Common.FactoryReset";
 +
-+bool restartUnit(sdbusplus::bus_t& bus, const std::string& unit)
++bool clearEvStore(sdbusplus::bus_t& bus)
 +{
-+    lg2::info("Restarting {UNIT}", "UNIT", unit);
-+
-+    auto method = bus.new_method_call(systemdService, systemdObjPath,
-+                                      systemdManagerInterface, "RestartUnit");
-+
-+    method.append(unit);
-+    method.append("replace");
++    auto method = bus.new_method_call(chifService, chifEvStorePath,
++                                      factoryResetInterface, "Reset");
 +
 +    try
 +    {
@@ -112,8 +103,7 @@ index 0000000..65faddc
 +    }
 +    catch (const sdbusplus::exception_t& e)
 +    {
-+        lg2::error("Failed to restart unit {UNIT}, exception: {ERR}", "UNIT",
-+                   unit, "ERR", e);
++        lg2::error("Failed to clear the EV storage: {ERR}", "ERR", e);
 +        return false;
 +    }
 +
@@ -137,34 +127,20 @@ index 0000000..65faddc
 +
 +    int rc = logged_system(std::format("flash_eraseall {}", nvramPath));
 +
-+    if (rc < 0)
++    if (rc != 0)
 +    {
 +        lg2::error("NVRAM erase failed with {ERR}", "ERR", rc);
 +        co_return false;
 +    }
 +
-+    try
-+    {
-+        if (std::filesystem::remove(chifEvsPath))
-+        {
-+            lg2::info("EV storage cleared");
-+        }
-+        else
-+        {
-+            lg2::warning("EV storage not found. Maybe removed?");
-+        }
-+    }
-+    catch (const std::filesystem::filesystem_error& err)
-+    {
-+        lg2::error("Error clearing EV storage: {ERR}", "ERR", err.what());
-+        co_return false;
-+    }
-+
-+    if (!restartUnit(bus, chifSvc))
++    // The host NVRAM and the EV store must be cleared together. The host
++    // ends in a boot option recovery loop if only one of them is empty.
++    if (!clearEvStore(bus))
 +    {
 +        co_return false;
 +    }
 +
++    lg2::info("EV storage cleared");
 +    co_return true;
 +}
 +
