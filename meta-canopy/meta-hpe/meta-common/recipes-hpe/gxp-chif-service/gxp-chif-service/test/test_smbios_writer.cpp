@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 9elements GmbH
 
-#include "../src/smbios_writer.hpp"
+#include "byte_helpers.hpp"
+#include "smbios_writer.hpp"
 
+#include <array>
+#include <bit>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iterator>
+#include <memory>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -80,14 +88,10 @@ class SmbiosWriterTest : public ::testing::Test
         const std::vector<std::vector<uint8_t>>& records)
     {
         std::vector<uint8_t> blob;
-        uint32_t count = static_cast<uint32_t>(records.size());
-        blob.insert(blob.end(), reinterpret_cast<const uint8_t*>(&count),
-                    reinterpret_cast<const uint8_t*>(&count) + sizeof(count));
+        test::appendBytes(blob, static_cast<uint32_t>(records.size()));
         for (const auto& rec : records)
         {
-            uint16_t size = static_cast<uint16_t>(rec.size());
-            blob.insert(blob.end(), reinterpret_cast<const uint8_t*>(&size),
-                        reinterpret_cast<const uint8_t*>(&size) + sizeof(size));
+            test::appendBytes(blob, static_cast<uint16_t>(rec.size()));
             blob.insert(blob.end(), rec.begin(), rec.end());
         }
         return blob;
@@ -134,12 +138,11 @@ TEST_F(SmbiosWriterTest, MdrHeaderFields)
     ASSERT_TRUE(writer_->finalize());
 
     std::ifstream in(writer_->outputPath(), std::ios::binary);
-    MdrHeader mdr{};
-    in.read(reinterpret_cast<char*>(&mdr), sizeof(mdr));
+    auto mdr = test::readValue<MdrHeader>(in);
 
-    EXPECT_EQ(mdr.dirVer, 1u); // first finalize
-    EXPECT_EQ(mdr.mdrType, 2u);
-    EXPECT_GT(mdr.timestamp, 0u);
+    EXPECT_EQ(mdr.dirVer, 1U); // first finalize
+    EXPECT_EQ(mdr.mdrType, 2U);
+    EXPECT_GT(mdr.timestamp, 0U);
     EXPECT_EQ(mdr.dataSize,
               static_cast<uint32_t>(sizeof(Smbios3EntryPoint) + rec.size()));
 }
@@ -156,8 +159,7 @@ TEST_F(SmbiosWriterTest, Smbios3EntryPointAnchor)
     // Skip MDR header
     in.seekg(sizeof(MdrHeader));
 
-    Smbios3EntryPoint ep{};
-    in.read(reinterpret_cast<char*>(&ep), sizeof(ep));
+    auto ep = test::readValue<Smbios3EntryPoint>(in);
 
     // Verify anchor string "_SM3_"
     EXPECT_EQ(ep.anchorString[0], '_');
@@ -190,17 +192,16 @@ TEST_F(SmbiosWriterTest, Smbios3Checksum)
     std::ifstream in(writer_->outputPath(), std::ios::binary);
     in.seekg(sizeof(MdrHeader));
 
-    Smbios3EntryPoint ep{};
-    in.read(reinterpret_cast<char*>(&ep), sizeof(ep));
+    auto ep = test::readValue<Smbios3EntryPoint>(in);
 
     // Verify checksum: all bytes of EP must sum to zero
-    const auto* bytes = reinterpret_cast<const uint8_t*>(&ep);
+    auto bytes = std::bit_cast<std::array<uint8_t, sizeof(ep)>>(ep);
     uint8_t sum = 0;
     for (size_t i = 0; i < sizeof(ep); i++)
     {
         sum += bytes[i];
     }
-    EXPECT_EQ(sum, 0u) << "SMBIOS 3.0 EP checksum verification failed";
+    EXPECT_EQ(sum, 0U) << "SMBIOS 3.0 EP checksum verification failed";
 }
 
 TEST_F(SmbiosWriterTest, MultipleRecords)
@@ -234,8 +235,7 @@ TEST_F(SmbiosWriterTest, DirectoryVersionIncrements)
     ASSERT_TRUE(writer_->finalize());
 
     std::ifstream in1(writer_->outputPath(), std::ios::binary);
-    MdrHeader mdr1{};
-    in1.read(reinterpret_cast<char*>(&mdr1), sizeof(mdr1));
+    auto mdr1 = test::readValue<MdrHeader>(in1);
     in1.close();
 
     // Second write
@@ -245,8 +245,7 @@ TEST_F(SmbiosWriterTest, DirectoryVersionIncrements)
     ASSERT_TRUE(writer_->finalize());
 
     std::ifstream in2(writer_->outputPath(), std::ios::binary);
-    MdrHeader mdr2{};
-    in2.read(reinterpret_cast<char*>(&mdr2), sizeof(mdr2));
+    auto mdr2 = test::readValue<MdrHeader>(in2);
 
     EXPECT_EQ(mdr2.dirVer, mdr1.dirVer + 1);
 }
@@ -279,9 +278,7 @@ TEST_F(SmbiosWriterTest, RecordDataPreserved)
     // Skip MDR header + EP
     in.seekg(sizeof(MdrHeader) + sizeof(Smbios3EntryPoint));
 
-    std::vector<uint8_t> readBack(rec.size());
-    in.read(reinterpret_cast<char*>(readBack.data()),
-            static_cast<std::streamsize>(rec.size()));
+    auto readBack = test::readBytes(in, rec.size());
 
     EXPECT_EQ(readBack, rec) << "Record data not preserved in output file";
 }

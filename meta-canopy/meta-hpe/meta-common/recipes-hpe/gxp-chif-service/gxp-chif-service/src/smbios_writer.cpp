@@ -4,9 +4,19 @@
 
 #include <phosphor-logging/lg2.hpp>
 
+#include <array>
+#include <bit>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <ios>
+#include <ostream>
+#include <span>
+#include <system_error>
+#include <utility>
 
 namespace chif
 {
@@ -75,11 +85,17 @@ std::filesystem::path SmbiosWriter::outputPath() const
     return dir_ / "smbios2";
 }
 
+static void writeBytes(std::ostream& out, const void* data, size_t size)
+{
+    out.write(static_cast<const char*>(data),
+              static_cast<std::streamsize>(size));
+}
+
 uint8_t SmbiosWriter::computeChecksum(const Smbios3EntryPoint& ep)
 {
     // Checksum: all bytes of the EP must sum to zero (mod 256).
     // We compute the checksum field as -(sum of all other bytes).
-    const auto* bytes = reinterpret_cast<const uint8_t*>(&ep);
+    const auto bytes = std::bit_cast<std::array<uint8_t, sizeof(ep)>>(ep);
     uint8_t sum = 0;
     for (size_t i = 0; i < sizeof(ep); i++)
     {
@@ -154,10 +170,9 @@ bool SmbiosWriter::finalize()
             return false;
         }
 
-        out.write(reinterpret_cast<const char*>(&mdr), sizeof(mdr));
-        out.write(reinterpret_cast<const char*>(&ep), sizeof(ep));
-        out.write(reinterpret_cast<const char*>(records_.data()),
-                  static_cast<std::streamsize>(records_.size()));
+        writeBytes(out, &mdr, sizeof(mdr));
+        writeBytes(out, &ep, sizeof(ep));
+        writeBytes(out, records_.data(), records_.size());
 
         if (!out)
         {

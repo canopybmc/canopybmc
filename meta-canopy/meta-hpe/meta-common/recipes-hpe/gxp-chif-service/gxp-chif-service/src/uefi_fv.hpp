@@ -2,6 +2,8 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <istream>
 #include <vector>
@@ -16,7 +18,7 @@ struct EfiGuid
     uint32_t data1;
     uint16_t data2;
     uint16_t data3;
-    uint8_t data4[8];
+    std::array<uint8_t, 8> data4;
 };
 #pragma pack(pop)
 

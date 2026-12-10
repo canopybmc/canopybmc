@@ -7,6 +7,7 @@
 #include "ev_storage.hpp"
 #include "health_service.hpp"
 #include "mdr_bridge.hpp"
+#include "packet.hpp"
 #include "platdef_extract.hpp"
 #include "rom_service.hpp"
 #include "smbios_writer.hpp"
@@ -14,20 +15,25 @@
 #include "sram_regions.hpp"
 
 #include <fcntl.h>
+#include <sys/signalfd.h>
+#include <sys/types.h>
 #include <systemd/sd-event.h>
 #include <unistd.h>
 
 #include <phosphor-logging/lg2.hpp>
 #include <sdbusplus/bus.hpp>
 #include <sdbusplus/bus/match.hpp>
+#include <sdbusplus/message.hpp>
 #include <sdbusplus/server/object.hpp>
 #include <xyz/openbmc_project/Common/FactoryReset/server.hpp>
 #include <xyz/openbmc_project/Common/error.hpp>
 
 #include <cerrno>
 #include <csignal>
+#include <cstdint>
 #include <cstring>
 #include <memory>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -140,6 +146,7 @@ int main()
 {
     lg2::info("GXP CHIF service starting, version 1.0.0");
 
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
     int fd = open(chifDevice, O_RDWR | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0)
     {

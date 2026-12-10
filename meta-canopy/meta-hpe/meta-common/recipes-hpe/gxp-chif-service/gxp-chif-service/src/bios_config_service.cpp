@@ -2,10 +2,18 @@
 // Copyright (C) 2026 9elements GmbH
 #include "bios_config_service.hpp"
 
+#include "ev_storage.hpp"
 #include "utils.hpp"
 
 #include <phosphor-logging/lg2.hpp>
+#include <sdbusplus/bus.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace chif

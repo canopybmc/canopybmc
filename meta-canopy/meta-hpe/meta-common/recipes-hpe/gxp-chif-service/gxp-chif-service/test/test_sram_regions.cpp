@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 9elements GmbH
 
-#include "../src/sram_regions.hpp"
+#include "sram_regions.hpp"
 
 #include <fcntl.h>
+#include <sys/types.h>
 #include <unistd.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -32,6 +36,7 @@ class SramRegionsTest : public ::testing::Test
             ("sram_regions_test_" + std::to_string(::getpid()) + "_" +
              ::testing::UnitTest::GetInstance()->current_test_info()->name());
         std::ofstream(path, std::ios::binary) << std::string(sramSize, '\0');
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
         fd = open(path.c_str(), O_RDWR | O_CLOEXEC);
         ASSERT_GE(fd, 0);
     }
@@ -42,7 +47,7 @@ class SramRegionsTest : public ::testing::Test
         fs::remove(path);
     }
 
-    void poke(off_t at, uint8_t value)
+    void poke(off_t at, uint8_t value) const
     {
         ASSERT_EQ(pwrite(fd, &value, 1, at), 1);
     }
@@ -57,7 +62,7 @@ TEST_F(SramRegionsTest, RegionsFollowTheTable)
     auto a = claimSramRegion(fd, tagA, 0x1800);
     ASSERT_TRUE(a);
     EXPECT_EQ(a->offset, static_cast<off_t>(sramTableSize));
-    EXPECT_EQ(a->size, 0x1800u);
+    EXPECT_EQ(a->size, 0x1800U);
 
     auto b = claimSramRegion(fd, tagB, 0x100);
     ASSERT_TRUE(b);
@@ -73,7 +78,7 @@ TEST_F(SramRegionsTest, ExistingRegionIsKept)
     auto again = claimSramRegion(fd, tagB, 0x800);
     ASSERT_TRUE(again);
     EXPECT_EQ(again->offset, b->offset);
-    EXPECT_EQ(again->size, 0x1000u);
+    EXPECT_EQ(again->size, 0x1000U);
 }
 
 TEST_F(SramRegionsTest, TooSmallRegionIsRejected)

@@ -5,16 +5,22 @@
 #include "utils.hpp"
 
 #include <phosphor-logging/lg2.hpp>
+#include <sdbusplus/bus.hpp>
 #include <xyz/openbmc_project/Network/EthernetInterface/common.hpp>
 #include <xyz/openbmc_project/Network/IP/common.hpp>
 #include <xyz/openbmc_project/Network/MACAddress/common.hpp>
 #include <xyz/openbmc_project/Network/SystemConfiguration/common.hpp>
 #include <xyz/openbmc_project/ObjectMapper/common.hpp>
 
+#include <cstdint>
+#include <exception>
 #include <format>
 #include <map>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <variant>
+#include <vector>
 
 namespace chif
 {

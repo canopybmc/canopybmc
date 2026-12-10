@@ -3,12 +3,23 @@
 #include "boot_service.hpp"
 
 #include "bios_config_service.hpp"
+#include "ev_storage.hpp"
 #include "utils.hpp"
 
 #include <phosphor-logging/lg2.hpp>
+#include <sdbusplus/bus.hpp>
+#include <sdbusplus/message.hpp>
 #include <xyz/openbmc_project/Object/Enable/common.hpp>
 
 #include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 namespace chif
 {
@@ -62,7 +73,7 @@ std::optional<uint16_t> BootService::optionNumber(std::string_view evName)
         return std::nullopt;
     }
     uint16_t value = 0;
-    auto* end = digits.data() + digits.size();
+    const auto* end = digits.data() + digits.size();
     auto [ptr, ec] = std::from_chars(digits.data(), end, value, 16);
     if (ec != std::errc{} || ptr != end)
     {

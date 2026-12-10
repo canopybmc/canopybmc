@@ -2,6 +2,8 @@
 // Copyright (C) 2026 9elements GmbH
 #include "smif_service.hpp"
 
+#include "ev_storage.hpp"
+#include "packet.hpp"
 #include "platdef_query.hpp"
 
 #include <fcntl.h>
@@ -11,16 +13,24 @@
 #include <unistd.h>
 
 #include <phosphor-logging/lg2.hpp>
+#include <sdbusplus/bus.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <ios>
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace chif
 {
@@ -168,11 +178,18 @@ constexpr uint32_t ev(EvError e)
     return static_cast<uint32_t>(e);
 }
 
+// Read a NUL-terminated EV name from its fixed-size field in a request.
+static std::string evName(std::span<const uint8_t> field)
+{
+    field = field.first(maxEvNameLen - 1);
+    return {field.begin(), std::ranges::find(field, 0)};
+}
+
 int SmifService::handleGetEvByIndex(const ChifPktHeader& hdr,
                                     std::span<const uint8_t> reqPayload,
                                     std::span<uint8_t> response)
 {
-    if (!evStorage_ || reqPayload.size() < sizeof(uint32_t))
+    if (evStorage_ == nullptr || reqPayload.size() < sizeof(uint32_t))
     {
         return buildSimpleResponse(hdr, response, ev(EvError::deviceError));
     }
@@ -195,7 +212,7 @@ int SmifService::handleSetDeleteEv(const ChifPktHeader& hdr,
                                    std::span<const uint8_t> reqPayload,
                                    std::span<uint8_t> response)
 {
-    if (!evStorage_ || reqPayload.size() < sizeof(uint32_t))
+    if (evStorage_ == nullptr || reqPayload.size() < sizeof(uint32_t))
     {
         return buildSimpleResponse(hdr, response, ev(EvError::noSuchEv));
     }
@@ -203,7 +220,7 @@ int SmifService::handleSetDeleteEv(const ChifPktHeader& hdr,
     uint8_t flags = reqPayload[0];
     lg2::debug("smif EV: set/delete flags={FLAGS}", "FLAGS", flags);
 
-    if (flags & evFlagDeleteAll)
+    if ((flags & evFlagDeleteAll) != 0)
     {
         bool ok = evStorage_->deleteAll();
         lg2::debug("smif EV: delete-all -> {OK}", "OK", ok);
@@ -212,28 +229,26 @@ int SmifService::handleSetDeleteEv(const ChifPktHeader& hdr,
             ok ? ev(EvError::success) : ev(EvError::nameTooLong));
     }
 
-    if (flags & evFlagDelete)
+    if ((flags & evFlagDelete) != 0)
     {
         if (reqPayload.size() < sizeof(uint32_t) + maxEvNameLen)
         {
             return buildSimpleResponse(hdr, response, ev(EvError::noSuchEv));
         }
-        std::string_view nameRegion(
-            reinterpret_cast<const char*>(reqPayload.data()) + sizeof(uint32_t),
-            maxEvNameLen);
-        if (nameRegion.back() != '\0')
+        auto nameField = reqPayload.subspan(sizeof(uint32_t), maxEvNameLen);
+        if (nameField.back() != 0x00)
         {
             return buildSimpleResponse(hdr, response, ev(EvError::nameTooLong));
         }
-        bool ok = evStorage_->del(std::string(nameRegion.data()));
-        lg2::debug("smif EV: delete {NAME} -> {OK}", "NAME", nameRegion.data(),
-                   "OK", ok);
+        std::string name = evName(nameField);
+        bool ok = evStorage_->del(name);
+        lg2::debug("smif EV: delete {NAME} -> {OK}", "NAME", name, "OK", ok);
         return buildSimpleResponse(
             hdr, response,
             ok ? ev(EvError::success) : ev(EvError::deviceError));
     }
 
-    if (flags & evFlagSet)
+    if ((flags & evFlagSet) != 0)
     {
         constexpr size_t minSetPayload =
             sizeof(uint32_t) + maxEvNameLen + sizeof(uint16_t);
@@ -242,9 +257,7 @@ int SmifService::handleSetDeleteEv(const ChifPktHeader& hdr,
             return buildSimpleResponse(hdr, response, ev(EvError::noSuchEv));
         }
 
-        char nameBuf[maxEvNameLen] = {};
-        std::memcpy(nameBuf, reqPayload.data() + sizeof(uint32_t),
-                    maxEvNameLen - 1);
+        std::string name = evName(reqPayload.subspan(sizeof(uint32_t)));
 
         uint16_t dataLen = 0;
         std::memcpy(&dataLen,
@@ -260,8 +273,8 @@ int SmifService::handleSetDeleteEv(const ChifPktHeader& hdr,
         // Set with sz_ev=0 is treated as delete
         if (dataLen == 0)
         {
-            lg2::debug("smif EV: set {NAME} size 0 -> delete", "NAME", nameBuf);
-            evStorage_->del(nameBuf);
+            lg2::debug("smif EV: set {NAME} size 0 -> delete", "NAME", name);
+            evStorage_->del(name);
             return buildSimpleResponse(hdr, response, ev(EvError::success));
         }
 
@@ -271,9 +284,9 @@ int SmifService::handleSetDeleteEv(const ChifPktHeader& hdr,
         }
 
         auto data = reqPayload.subspan(minSetPayload, dataLen);
-        bool ok = evStorage_->set(nameBuf, data);
-        lg2::debug("smif EV: set {NAME} ({BYTES} bytes) -> {OK}", "NAME",
-                   nameBuf, "BYTES", dataLen, "OK", ok);
+        bool ok = evStorage_->set(name, data);
+        lg2::debug("smif EV: set {NAME} ({BYTES} bytes) -> {OK}", "NAME", name,
+                   "BYTES", dataLen, "OK", ok);
         return buildSimpleResponse(
             hdr, response,
             ok ? ev(EvError::success) : ev(EvError::nameTooLong));
@@ -290,7 +303,7 @@ int SmifService::handleGetEvByName(const ChifPktHeader& hdr,
     {
         return buildSimpleResponse(hdr, response, ev(EvError::noSuchEv));
     }
-    if (!evStorage_)
+    if (evStorage_ == nullptr)
     {
         return buildSimpleResponse(hdr, response, ev(EvError::deviceError));
     }
@@ -299,16 +312,15 @@ int SmifService::handleGetEvByName(const ChifPktHeader& hdr,
         return buildSimpleResponse(hdr, response, ev(EvError::nameTooLong));
     }
 
-    char nameBuf[maxEvNameLen] = {};
-    std::memcpy(nameBuf, reqPayload.data(), maxEvNameLen - 1);
+    std::string name = evName(reqPayload);
 
-    auto entry = evStorage_->getByName(nameBuf);
+    auto entry = evStorage_->getByName(name);
     if (!entry)
     {
-        lg2::debug("smif EV: get name {NAME} -> no such EV", "NAME", nameBuf);
+        lg2::debug("smif EV: get name {NAME} -> no such EV", "NAME", name);
         return buildSimpleResponse(hdr, response, ev(EvError::noSuchEv));
     }
-    lg2::debug("smif EV: get name {NAME} -> {BYTES} bytes", "NAME", nameBuf,
+    lg2::debug("smif EV: get name {NAME} -> {BYTES} bytes", "NAME", name,
                "BYTES", entry->data.size());
     return buildEvDataResponse(hdr, response, *entry);
 }
@@ -324,9 +336,10 @@ int SmifService::handleEvStats(const ChifPktHeader& hdr,
         uint32_t maxSizeKb;  // max EV file size in KiB
     } __attribute__((packed));
 
-    uint32_t remSize =
-        evStorage_ ? static_cast<uint32_t>(evStorage_->remainingSize()) : 0;
-    uint32_t presentEvs = evStorage_ ? evStorage_->count() : 0;
+    uint32_t remSize = evStorage_ != nullptr
+                           ? static_cast<uint32_t>(evStorage_->remainingSize())
+                           : 0;
+    uint32_t presentEvs = evStorage_ != nullptr ? evStorage_->count() : 0;
     auto maxSizeKb = static_cast<uint32_t>(EvStorage::maxSize() / 1024);
 
     lg2::debug("smif EV: stats present={CNT} rem={REM}B max={MAX}KiB", "CNT",
@@ -411,12 +424,12 @@ static constexpr size_t i2cMinPayload = 17;
 struct I2cResponse
 {
     uint32_t errcode;
-    uint8_t reserved1[8];
+    std::array<uint8_t, 8> reserved1;
     uint16_t address;
     uint8_t engine;
     uint8_t reserved2;
     uint8_t readLen;
-    uint8_t data[32];
+    std::array<uint8_t, 32> data;
 } __attribute__((packed));
 
 static_assert(sizeof(I2cResponse) == 49, "I2cResponse must be 49 bytes");
@@ -503,6 +516,7 @@ int SmifService::handleI2cProxy(const ChifPktHeader& hdr,
 
     auto devPath = std::format("/dev/i2c-{}", busNum);
 
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
     int fd = open(devPath.c_str(), O_RDWR);
     if (fd < 0)
     {
@@ -513,10 +527,10 @@ int SmifService::handleI2cProxy(const ChifPktHeader& hdr,
         return i2cRespSize;
     }
 
-    struct i2c_msg msgs[2];
-    int numMsgs = 0;
-    uint8_t writeBuf[32] = {};
-    uint8_t readBuf[32] = {};
+    std::array<i2c_msg, 2> msgs{};
+    size_t numMsgs = 0;
+    std::array<uint8_t, 32> writeBuf{};
+    std::array<uint8_t, 32> readBuf{};
 
     if (writeLen > 0)
     {
@@ -528,12 +542,12 @@ int SmifService::handleI2cProxy(const ChifPktHeader& hdr,
             close(fd);
             return i2cRespSize;
         }
-        std::memcpy(writeBuf, reqPayload.data() + i2cOffData, writeLen);
+        std::memcpy(writeBuf.data(), reqPayload.data() + i2cOffData, writeLen);
 
         msgs[numMsgs].addr = i2cAddr;
         msgs[numMsgs].flags = 0;
         msgs[numMsgs].len = writeLen;
-        msgs[numMsgs].buf = writeBuf;
+        msgs[numMsgs].buf = writeBuf.data();
         numMsgs++;
     }
 
@@ -542,14 +556,15 @@ int SmifService::handleI2cProxy(const ChifPktHeader& hdr,
         msgs[numMsgs].addr = i2cAddr;
         msgs[numMsgs].flags = I2C_M_RD;
         msgs[numMsgs].len = readLen;
-        msgs[numMsgs].buf = readBuf;
+        msgs[numMsgs].buf = readBuf.data();
         numMsgs++;
     }
 
     struct i2c_rdwr_ioctl_data transfer{};
-    transfer.msgs = msgs;
+    transfer.msgs = msgs.data();
     transfer.nmsgs = static_cast<uint32_t>(numMsgs);
 
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
     int rc = ioctl(fd, I2C_RDWR, &transfer);
     close(fd);
 
@@ -568,7 +583,7 @@ int SmifService::handleI2cProxy(const ChifPktHeader& hdr,
     resp[i2cRespOffReadLen] = readLen;
     if (readLen > 0)
     {
-        std::memcpy(resp.data() + i2cRespOffData, readBuf, readLen);
+        std::memcpy(resp.data() + i2cRespOffData, readBuf.data(), readLen);
     }
 
     return i2cRespSize;
