@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 9elements GmbH
 
-#include "../src/packet.hpp"
 #include "mock_channel.hpp"
+#include "packet.hpp"
+
+#include <sys/types.h>
 
 #include <array>
+#include <cstdint>
 #include <cstring>
+#include <span>
 
 #include <gtest/gtest.h>
 
@@ -13,7 +17,7 @@ using namespace chif;
 
 TEST(PacketTest, HeaderSize)
 {
-    EXPECT_EQ(sizeof(ChifPktHeader), 8u);
+    EXPECT_EQ(sizeof(ChifPktHeader), 8U);
 }
 
 TEST(PacketTest, ParseHeader)
@@ -78,7 +82,7 @@ TEST(PacketTest, PayloadExtraction)
     pkt[11] = 0xDD;
 
     auto p = payload(std::span<const uint8_t>(pkt));
-    ASSERT_EQ(p.size(), 4u);
+    ASSERT_EQ(p.size(), 4U);
     EXPECT_EQ(p[0], 0xAA);
     EXPECT_EQ(p[1], 0xBB);
     EXPECT_EQ(p[2], 0xCC);
@@ -115,7 +119,7 @@ TEST(PacketTest, MockChannelRoundtrip)
     initResponse(resp, hdr, 12);
     ch.write(resp);
 
-    EXPECT_EQ(ch.writtenPackets().size(), 1u);
+    EXPECT_EQ(ch.writtenPackets().size(), 1U);
     auto rspHdr = ch.lastResponseHeader();
     EXPECT_EQ(rspHdr.command, 0x8003);
 }

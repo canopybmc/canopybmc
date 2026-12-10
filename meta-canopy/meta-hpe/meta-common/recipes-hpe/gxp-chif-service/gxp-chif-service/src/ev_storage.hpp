@@ -84,13 +84,15 @@ class EvStorage
         uint32_t sequence;
         uint32_t crc; // of the image only
         std::vector<uint8_t> image;
+        std::vector<EvEntry> entries;
     };
 
     std::vector<uint8_t> serialize() const;
     static std::optional<std::vector<EvEntry>> parse(
         std::span<const uint8_t> image);
 
-    std::optional<SramSlot> readSramSlot(int fd, size_t slot) const;
+    static std::optional<SramSlot> readSramSlot(int fd, off_t regionBase,
+                                                size_t slot);
     // Newest valid slot and the image CRC of the other one, if valid
     std::pair<std::optional<SramSlot>, std::optional<uint32_t>> loadSram();
     bool saveSram(std::span<const uint8_t> image);

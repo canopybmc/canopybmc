@@ -2,10 +2,18 @@
 // Copyright (C) 2026 9elements GmbH
 #include "chif_daemon.hpp"
 
+#include "packet.hpp"
+
+#include <systemd/sd-event.h>
+
 #include <phosphor-logging/lg2.hpp>
 
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
+#include <memory>
+#include <span>
+#include <utility>
 
 namespace chif
 {

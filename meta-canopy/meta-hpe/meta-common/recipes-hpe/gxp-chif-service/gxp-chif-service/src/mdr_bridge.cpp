@@ -3,6 +3,8 @@
 #include "mdr_bridge.hpp"
 
 #include <phosphor-logging/lg2.hpp>
+#include <sdbusplus/bus.hpp>
+#include <sdbusplus/exception.hpp>
 #include <xyz/openbmc_project/Smbios/MDR_V2/common.hpp>
 
 namespace chif

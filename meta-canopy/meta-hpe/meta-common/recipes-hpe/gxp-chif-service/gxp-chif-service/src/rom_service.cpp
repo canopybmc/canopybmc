@@ -2,9 +2,14 @@
 // Copyright (C) 2026 9elements GmbH
 #include "rom_service.hpp"
 
+#include "mdr_bridge.hpp"
+#include "packet.hpp"
+#include "smbios_writer.hpp"
+
 #include <phosphor-logging/lg2.hpp>
 
-#include <cstring>
+#include <cstdint>
+#include <span>
 
 namespace chif
 {
@@ -40,9 +45,13 @@ int RomService::handle(std::span<const uint8_t> request,
         case romCmdBlob:
             return handleBlob(hdr, request, response);
         default:
+        {
+            // lg2 takes a reference, which cannot bind to a packed field.
+            uint16_t command = hdr.command;
             lg2::warning("ROM: unknown command, dropping", "CMD", lg2::hex,
-                         static_cast<uint16_t>(hdr.command));
+                         command);
             return -1;
+        }
     }
 }
 
@@ -88,7 +97,7 @@ int RomService::handleEnd(const ChifPktHeader& reqHdr,
     int respSize = buildHeaderOnlyResponse(reqHdr, response);
 
     // Trigger smbios-mdr to parse the new data
-    if (ok && mdrBridge_)
+    if (ok && mdrBridge_ != nullptr)
     {
         mdrBridge_->synchronize();
     }

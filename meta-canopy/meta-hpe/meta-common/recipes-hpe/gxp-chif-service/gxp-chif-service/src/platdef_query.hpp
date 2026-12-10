@@ -2,6 +2,8 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -34,7 +36,7 @@ struct PlatDefPacket
     uint32_t timestamp;
     uint16_t recordId;
     uint16_t count;
-    uint8_t data[platDefDataSize];
+    std::array<uint8_t, platDefDataSize> data;
 };
 
 struct PlatDefDataRequest
