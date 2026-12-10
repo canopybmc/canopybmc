@@ -2,7 +2,7 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
-#include "../src/packet.hpp"
+#include "packet.hpp"
 
 #include <cstring>
 #include <deque>
@@ -91,7 +91,7 @@ class MockChannel : public Channel
         {
             return {};
         }
-        auto& pkt = writtenPackets_.back();
+        const auto& pkt = writtenPackets_.back();
         if (pkt.size() <= sizeof(ChifPktHeader))
         {
             return {};

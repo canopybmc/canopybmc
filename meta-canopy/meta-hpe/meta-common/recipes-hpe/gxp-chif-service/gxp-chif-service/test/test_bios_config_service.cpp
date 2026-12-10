@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 9elements GmbH
 
-#include "../src/bios_config_service.hpp"
+#include "bios_config_service.hpp"
 
 #include <cstdint>
 #include <string>

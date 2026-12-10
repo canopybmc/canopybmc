@@ -6,6 +6,7 @@
 
 #include <endian.h>
 #include <fcntl.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include <phosphor-logging/lg2.hpp>
@@ -13,11 +14,19 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iterator>
+#include <optional>
+#include <span>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 namespace chif
 {
@@ -81,7 +90,7 @@ int EvStorage::load()
     // newest slot or, after a reset in between, the one before it. Anything
     // else was written by something that does not know about the SRAM copy,
     // e.g. an older BMC image, and is newer.
-    if (sram && fileEntries && *fileCrc != sram->crc && fileCrc != olderCrc)
+    if (sram && fileEntries && fileCrc != sram->crc && fileCrc != olderCrc)
     {
         lg2::warning("EV storage: {PATH} changed outside of this service, "
                      "using it instead of SRAM",
@@ -91,7 +100,7 @@ int EvStorage::load()
 
     if (sram)
     {
-        entries_ = *parse(sram->image);
+        entries_ = std::move(sram->entries);
         lg2::info("EV storage: loaded {COUNT} entries from SRAM", "COUNT",
                   entries_.size());
         if (fileCrc != sram->crc)
@@ -115,7 +124,7 @@ int EvStorage::load()
     entries_ = std::move(*fileEntries);
     lg2::info("EV storage: loaded {COUNT} entries from {PATH}", "COUNT",
               entries_.size(), "PATH", path_.string());
-    if (sramBase_ && !saveSram(*file))
+    if (sramBase_ && file && !saveSram(*file))
     {
         lg2::error("EV storage: failed to copy the store to SRAM");
     }
@@ -148,9 +157,8 @@ std::optional<std::vector<EvEntry>> EvStorage::parse(
             return std::nullopt;
         }
 
-        char nameBuf[maxEvNameLen] = {};
-        std::memcpy(nameBuf, image.data() + pos, maxEvNameLen);
-        nameBuf[maxEvNameLen - 1] = '\0';
+        auto nameField = image.subspan(pos, maxEvNameLen - 1);
+        std::string name(nameField.begin(), std::ranges::find(nameField, 0));
 
         uint16_t dataLen = 0;
         std::memcpy(&dataLen, image.data() + pos + maxEvNameLen,
@@ -162,7 +170,7 @@ std::optional<std::vector<EvEntry>> EvStorage::parse(
         }
 
         entries.push_back(
-            {std::string(nameBuf),
+            {std::move(name),
              std::vector<uint8_t>(image.begin() + pos,
                                   image.begin() + pos + dataLen)});
         pos += dataLen;
@@ -195,10 +203,10 @@ std::vector<uint8_t> EvStorage::serialize() const
     return image;
 }
 
-std::optional<EvStorage::SramSlot> EvStorage::readSramSlot(int fd,
-                                                           size_t slot) const
+std::optional<EvStorage::SramSlot> EvStorage::readSramSlot(
+    int fd, off_t regionBase, size_t slot)
 {
-    off_t base = *sramBase_ + static_cast<off_t>(slot * evSramSlotSize);
+    off_t base = regionBase + static_cast<off_t>(slot * evSramSlotSize);
     std::array<uint8_t, slotHeaderSize> hdr{};
     if (!preadAll(fd, hdr, base))
     {
@@ -213,18 +221,25 @@ std::optional<EvStorage::SramSlot> EvStorage::readSramSlot(int fd,
     sequence = le32toh(sequence);
     length = le32toh(length);
     crc = le32toh(crc);
-    if (length > maxEvFileSize || length > evSramSlotSize - hdr.size())
+    static_assert(maxEvFileSize <= evSramSlotSize - slotHeaderSize);
+    if (length > maxEvFileSize)
     {
         return std::nullopt;
     }
 
     std::vector<uint8_t> image(length);
     if (!preadAll(fd, image, base + static_cast<off_t>(hdr.size())) ||
-        slotCrc(hdr, image) != crc || !parse(image))
+        slotCrc(hdr, image) != crc)
     {
         return std::nullopt;
     }
-    return SramSlot{sequence, crc32Of(image), std::move(image)};
+    auto entries = parse(image);
+    if (!entries)
+    {
+        return std::nullopt;
+    }
+    uint32_t imageCrc = crc32Of(image);
+    return SramSlot{sequence, imageCrc, std::move(image), std::move(*entries)};
 }
 
 std::pair<std::optional<EvStorage::SramSlot>, std::optional<uint32_t>>
@@ -238,6 +253,7 @@ std::pair<std::optional<EvStorage::SramSlot>, std::optional<uint32_t>>
         return {};
     }
 
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
     int fd = open(sramPath_.c_str(), O_RDWR | O_CLOEXEC);
     if (fd < 0)
     {
@@ -252,8 +268,8 @@ std::pair<std::optional<EvStorage::SramSlot>, std::optional<uint32_t>>
         return {};
     }
     sramBase_ = region->offset;
-    auto a = readSramSlot(fd, 0);
-    auto b = readSramSlot(fd, 1);
+    auto a = readSramSlot(fd, region->offset, 0);
+    auto b = readSramSlot(fd, region->offset, 1);
     close(fd);
 
     if (!a && !b)
@@ -265,6 +281,10 @@ std::pair<std::optional<EvStorage::SramSlot>, std::optional<uint32_t>>
     bool aNewer = a && (!b || a->sequence - b->sequence < 0x80000000U);
     auto& newest = aNewer ? a : b;
     auto& older = aNewer ? b : a;
+    if (!newest)
+    {
+        return {};
+    }
     sramSequence_ = newest->sequence;
     sramNextSlot_ = aNewer ? 1 : 0;
     std::optional<uint32_t> olderCrc;
@@ -277,6 +297,12 @@ std::pair<std::optional<EvStorage::SramSlot>, std::optional<uint32_t>>
 
 bool EvStorage::saveSram(std::span<const uint8_t> image)
 {
+    if (!sramBase_)
+    {
+        return false;
+    }
+
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
     int fd = open(sramPath_.c_str(), O_WRONLY | O_CLOEXEC);
     if (fd < 0)
     {
@@ -331,6 +357,7 @@ bool EvStorage::saveFile(std::span<const uint8_t> image)
     auto tmp = path_;
     tmp += ".tmp";
 
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
     int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (fd < 0)
     {
@@ -361,9 +388,13 @@ bool EvStorage::saveFile(std::span<const uint8_t> image)
         return false;
     }
 
-    int dirFd =
-        open(path_.parent_path().empty() ? "." : path_.parent_path().c_str(),
-             O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    auto dir = path_.parent_path();
+    if (dir.empty())
+    {
+        dir = ".";
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
+    int dirFd = open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dirFd >= 0)
     {
         fsync(dirFd);

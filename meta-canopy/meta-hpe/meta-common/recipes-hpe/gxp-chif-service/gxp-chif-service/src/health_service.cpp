@@ -2,11 +2,15 @@
 // Copyright (C) 2026 9elements GmbH
 #include "health_service.hpp"
 
+#include "packet.hpp"
+
 #include <phosphor-logging/lg2.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstring>
+#include <span>
 
 namespace chif
 {

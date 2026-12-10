@@ -2,11 +2,17 @@
 // Copyright (C) 2026 9elements GmbH
 #include "net_config.hpp"
 #include "net_packets.hpp"
+#include "packet.hpp"
 #include "smif_service.hpp"
+
+#include <sdbusplus/bus.hpp>
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
+#include <cstdint>
 #include <iterator>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -18,7 +24,7 @@ namespace
 
 NetworkConfig query(sdbusplus::bus_t* bus, const std::string& iface)
 {
-    return bus ? queryNetworkConfig(*bus, iface) : NetworkConfig{};
+    return bus != nullptr ? queryNetworkConfig(*bus, iface) : NetworkConfig{};
 }
 
 uint8_t v6Source(AddrOrigin o)
@@ -77,8 +83,7 @@ int SmifService::handleIPv4Config(const ChifPktHeader& hdr,
         intf.gateway_ip = std::byteswap(net.v4gateway);
         intf.status = netStatIpAddr | netStatGateway;
 
-        for (size_t i = 0; i < net.v4dns.size() && i < std::size(intf.dns_ip);
-             ++i)
+        for (size_t i = 0; i < net.v4dns.size() && i < intf.dns_ip.size(); ++i)
         {
             intf.dns_ip[i] = std::byteswap(net.v4dns[i]);
         }
@@ -95,8 +100,8 @@ int SmifService::handleIPv4Config(const ChifPktHeader& hdr,
     }
 
     // std::string::copy truncates to the field size.
-    net.hostName.copy(intf.host_name, sizeof(intf.host_name) - 1);
-    net.domainName.copy(intf.domain_name, sizeof(intf.domain_name) - 1);
+    net.hostName.copy(intf.host_name.data(), intf.host_name.size() - 1);
+    net.domainName.copy(intf.domain_name.data(), intf.domain_name.size() - 1);
 
     return emitResponse(hdr, response, msg);
 }
@@ -109,7 +114,7 @@ int SmifService::handleNicConfig(const ChifPktHeader& hdr,
     Pkt8063 msg{};
     msg.nic_settings = nicSettingsDefault;
 
-    std::ranges::copy(net.mac, msg.nic_mac_addr);
+    std::ranges::copy(net.mac, msg.nic_mac_addr.begin());
 
     if (net.haveV4)
     {
@@ -131,10 +136,9 @@ int SmifService::handleNicConfig(const ChifPktHeader& hdr,
         }
     }
 
-    net.hostName.copy(reinterpret_cast<char*>(msg.nic_name),
-                      sizeof(msg.nic_name) - 1);
-    net.domainName.copy(reinterpret_cast<char*>(msg.nic_domain_name),
-                        sizeof(msg.nic_domain_name) - 1);
+    net.hostName.copy(msg.nic_name.data(), msg.nic_name.size() - 1);
+    net.domainName.copy(msg.nic_domain_name.data(),
+                        msg.nic_domain_name.size() - 1);
 
     return emitResponse(hdr, response, msg);
 }
@@ -167,25 +171,25 @@ int SmifService::handleIPv6Config(const ChifPktHeader& hdr,
     std::vector<Ipv6Entry> addrs = net.v6addrs;
     std::ranges::stable_sort(addrs, {}, &Ipv6Entry::origin);
 
-    for (size_t i = 0; i < addrs.size() && i < std::size(msg.address); ++i)
+    for (size_t i = 0; i < addrs.size() && i < msg.address.size(); ++i)
     {
         const auto& e = addrs[i];
-        std::ranges::copy(e.addr, msg.address[i].addr);
+        std::ranges::copy(e.addr, msg.address[i].addr.begin());
         msg.address[i].prefix = e.prefix;
         msg.address[i].source = v6Source(e.origin);
         msg.address[i].state = v6StatePreferred;
     }
 
-    for (size_t i = 0; i < net.v6dns.size() && i < std::size(msg.dns); ++i)
+    for (size_t i = 0; i < net.v6dns.size() && i < msg.dns.size(); ++i)
     {
-        std::ranges::copy(net.v6dns[i], msg.dns[i].addr);
+        std::ranges::copy(net.v6dns[i], msg.dns[i].addr.begin());
         msg.dns[i].prefix = v6HostPrefix;
         msg.dns[i].state = v6StateNone;
     }
 
     if (net.haveV6Gateway)
     {
-        std::ranges::copy(net.v6gateway, msg.gateway.addr);
+        std::ranges::copy(net.v6gateway, msg.gateway.addr.begin());
         msg.gateway.prefix = v6HostPrefix;
         msg.gateway.state = v6StateNone;
     }

@@ -14,19 +14,27 @@
 #include <zlib.h>
 
 #include <phosphor-logging/lg2.hpp>
+#include <sdbusplus/bus.hpp>
 #include <xyz/openbmc_project/Inventory/Item/Board/Motherboard/common.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <unordered_map>
+#include <vector>
 
 namespace chif
 {
@@ -44,7 +52,7 @@ static constexpr auto productIdProperty = "ProductId";
 
 struct PlatDefBundleHeader
 {
-    char signature[16]; // bundleSignature
+    std::array<char, 16> signature; // bundleSignature
     uint32_t totalSize;
     uint16_t flags;
     uint8_t headerLength;
@@ -61,26 +69,26 @@ struct PlatDefRecordHeader
     uint8_t entityId;
     uint8_t entityInstance;
     uint8_t featureIndex;
-    uint8_t reserved[3];
+    std::array<uint8_t, 3> reserved;
     uint32_t runtimeData;
-    char name[16];
+    std::array<char, 16> name;
 };
 
 struct PlatDefTableData
 {
     PlatDefRecordHeader header;
-    char description[32];
+    std::array<char, 32> description;
     uint16_t flags;
     uint8_t majorVersion;
     uint8_t minorVersion;
     uint32_t buildTimestamp;
     uint32_t recordCount;
     uint32_t totalSize;
-    uint8_t md5Hash[16];
+    std::array<uint8_t, 16> md5Hash;
     uint32_t compressedSize;
     uint8_t specialVersion;
     uint8_t buildVersion;
-    uint8_t reserved[10];
+    std::array<uint8_t, 10> reserved;
 };
 
 static constexpr uint16_t tableDataFlagZLib = 0x0010;
@@ -94,12 +102,12 @@ struct PlatDefI2CMuxCpld
     uint8_t selectMask;
 };
 
-// I2C mux control union (16 bytes, only CPLD variant used here)
-union PlatDefI2CMux
+// I2C mux control, a 16-byte union in HPE's platdef.h. Only the CPLD variant
+// is used here. Its first byte is the mux type, as in all variants.
+struct PlatDefI2CMux
 {
-    uint8_t rawBytes[16];
-    uint8_t muxType;
     PlatDefI2CMuxCpld cpld;
+    std::array<uint8_t, 12> reserved;
 };
 
 struct PlatDefI2CSegment
@@ -109,14 +117,14 @@ struct PlatDefI2CSegment
     uint8_t id; // BIOS segment byte
     uint8_t parentId;
     uint8_t gpuRiserNumber;
-    uint8_t reserved[8];
+    std::array<uint8_t, 8> reserved;
     PlatDefI2CMux muxControl;
 };
 
 // PlatDefPrimitive is a 16-byte union in HPE's platdef.h
 struct PlatDefPrimitive
 {
-    uint8_t rawBytes[16];
+    std::array<uint8_t, 16> rawBytes;
 };
 
 // I2CEngine fixed fields between the record header and the segments array
@@ -128,7 +136,7 @@ struct PlatDefI2CEngineFixed
     uint8_t speed;
     uint8_t id;
     uint8_t count;
-    uint8_t reserved[9];
+    std::array<uint8_t, 9> reserved;
 };
 
 #pragma pack(pop)
@@ -207,28 +215,27 @@ std::span<const uint8_t> selectPlatDefBundle(std::span<const uint8_t> raw,
 
     for (size_t offset = 0; isBundle(raw.subspan(offset));)
     {
-        const auto* bundle =
-            reinterpret_cast<const PlatDefBundleHeader*>(raw.data() + offset);
+        PlatDefBundleHeader bundle{};
+        std::memcpy(&bundle, raw.data() + offset, sizeof(bundle));
 
-        size_t headerBytes = static_cast<size_t>(bundle->headerLength) * 16;
-        size_t totalSize = bundle->totalSize;
+        size_t headerBytes = static_cast<size_t>(bundle.headerLength) * 16;
+        size_t totalSize = bundle.totalSize;
         size_t bundleSize =
-            sizeof(PlatDefBundleHeader) + bundle->count * sizeof(uint16_t);
+            sizeof(PlatDefBundleHeader) + bundle.count * sizeof(uint16_t);
 
         if ((headerBytes < bundleSize) || (totalSize <= headerBytes) ||
             (offset + totalSize > raw.size()))
         {
             lg2::error("PlatDef: malformed bundle header at {OFF} "
                        "(headerLength={HLEN}, count={CNT}, totalSize={TSZ})",
-                       "OFF", lg2::hex, offset, "HLEN", bundle->headerLength,
-                       "CNT", bundle->count, "TSZ", totalSize);
+                       "OFF", lg2::hex, offset, "HLEN", bundle.headerLength,
+                       "CNT", bundle.count, "TSZ", totalSize);
             return {};
         }
 
-        std::span<const uint16_t> ids(
-            reinterpret_cast<const uint16_t*>(
-                raw.data() + offset + sizeof(PlatDefBundleHeader)),
-            bundle->count);
+        std::vector<uint16_t> ids(bundle.count);
+        std::memcpy(ids.data(), raw.data() + offset + sizeof(bundle),
+                    ids.size() * sizeof(uint16_t));
 
         // Without a platform ID the only safe choice is a blob that holds
         // a single bundle, built for one platform.
@@ -274,7 +281,8 @@ static std::vector<uint8_t> decompressPlatDef(std::span<const uint8_t> raw)
     PlatDefTableData tableHdr{};
     std::memcpy(&tableHdr, raw.data(), sizeof(tableHdr));
 
-    std::string_view desc(tableHdr.description, sizeof(tableHdr.description));
+    std::string_view desc(tableHdr.description.data(),
+                          tableHdr.description.size());
     if (auto nul = desc.find('\0'); nul != std::string_view::npos)
     {
         desc = desc.substr(0, nul);
@@ -286,10 +294,10 @@ static std::vector<uint8_t> decompressPlatDef(std::span<const uint8_t> raw)
               tableHdr.minorVersion, "CNT", tableHdr.recordCount, "CSZ",
               tableHdr.compressedSize);
 
-    if (!(tableHdr.flags & tableDataFlagZLib))
+    if ((tableHdr.flags & tableDataFlagZLib) == 0)
     {
         lg2::info("PlatDef: not compressed, returning raw records");
-        return std::vector<uint8_t>(raw.begin(), raw.end());
+        return {raw.begin(), raw.end()};
     }
 
     // Compressed: zlib data starts after the PlatDefTableData header
@@ -310,9 +318,9 @@ static std::vector<uint8_t> decompressPlatDef(std::span<const uint8_t> raw)
 
     // Decompress into output buffer: [PlatDefTableData][decompressed records]
     uLong decompSize = tableHdr.totalSize; // uLong: passed by pointer to zlib
-    if (decompSize == 0 || decompSize > 512 * 1024)
+    if (decompSize == 0 || decompSize > 512UL * 1024)
     {
-        decompSize = 256 * 1024; // fallback cap
+        decompSize = 256UL * 1024; // fallback cap
     }
     std::vector<uint8_t> result(sizeof(PlatDefTableData) + decompSize);
 
@@ -520,7 +528,7 @@ std::unordered_map<uint8_t, I2cSegmentMapping> parseI2cSegments(
                 PlatDefI2CSegment seg{};
                 std::memcpy(&seg, platDef.data() + segOff, sizeof(seg));
 
-                if (seg.muxControl.muxType == i2cMuxTypeCpld)
+                if (seg.muxControl.cpld.muxType == i2cMuxTypeCpld)
                 {
                     result[seg.id] = {seg.muxControl.cpld.byte,
                                       seg.muxControl.cpld.selectMask};
@@ -575,8 +583,7 @@ static std::unordered_map<uint16_t, int> scanMuxTopology()
         for (const auto& entry : std::filesystem::directory_iterator(ahbPath))
         {
             std::string name = entry.path().filename().string();
-            if (!name.starts_with("ahb@") ||
-                name.find("i2cmux@") == std::string::npos)
+            if (!name.starts_with("ahb@") || !name.contains("i2cmux@"))
             {
                 continue;
             }

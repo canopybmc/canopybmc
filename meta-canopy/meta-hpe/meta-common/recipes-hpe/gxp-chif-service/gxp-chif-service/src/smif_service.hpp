@@ -144,16 +144,17 @@ class SmifService : public ServiceHandler
                           std::span<const uint8_t> reqPayload,
                           std::span<uint8_t> response);
     int handleEvStats(const ChifPktHeader& hdr, std::span<uint8_t> response);
-    int handleEvState(const ChifPktHeader& hdr, std::span<uint8_t> response);
-    int handleGetEvAuthStatus(const ChifPktHeader& hdr,
-                              std::span<uint8_t> response);
+    static int handleEvState(const ChifPktHeader& hdr,
+                             std::span<uint8_t> response);
+    static int handleGetEvAuthStatus(const ChifPktHeader& hdr,
+                                     std::span<uint8_t> response);
 
     // Security state handlers
-    int handleSecurityStateGet(const ChifPktHeader& hdr,
-                               std::span<uint8_t> response);
-    int handleSecurityStateSet(const ChifPktHeader& hdr,
-                               std::span<const uint8_t> reqPayload,
-                               std::span<uint8_t> response);
+    static int handleSecurityStateGet(const ChifPktHeader& hdr,
+                                      std::span<uint8_t> response);
+    static int handleSecurityStateSet(const ChifPktHeader& hdr,
+                                      std::span<const uint8_t> reqPayload,
+                                      std::span<uint8_t> response);
 
     // I2C proxy handler
     int handleI2cProxy(const ChifPktHeader& hdr,

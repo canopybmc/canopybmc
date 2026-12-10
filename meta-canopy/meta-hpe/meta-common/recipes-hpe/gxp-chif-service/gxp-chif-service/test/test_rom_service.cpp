@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 9elements GmbH
 
-#include "../src/rom_service.hpp"
-#include "../src/smbios_writer.hpp"
-#include "mock_channel.hpp"
+#include "byte_helpers.hpp"
+#include "packet.hpp"
+#include "rom_service.hpp"
+#include "smbios_writer.hpp"
 
+#include <array>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <memory>
+#include <span>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -31,9 +38,9 @@ class RomServiceTest : public ::testing::Test
     }
 
     // Build a raw request packet
-    std::vector<uint8_t> makeRequest(uint16_t command,
-                                     std::span<const uint8_t> payload = {},
-                                     uint16_t seq = 1)
+    static std::vector<uint8_t> makeRequest(
+        uint16_t command, std::span<const uint8_t> payload = {},
+        uint16_t seq = 1)
     {
         std::vector<uint8_t> pkt(sizeof(ChifPktHeader) + payload.size());
         ChifPktHeader hdr{};
@@ -57,14 +64,10 @@ class RomServiceTest : public ::testing::Test
         const std::vector<std::vector<uint8_t>>& records)
     {
         std::vector<uint8_t> blob;
-        uint32_t count = static_cast<uint32_t>(records.size());
-        blob.insert(blob.end(), reinterpret_cast<const uint8_t*>(&count),
-                    reinterpret_cast<const uint8_t*>(&count) + sizeof(count));
+        test::appendBytes(blob, static_cast<uint32_t>(records.size()));
         for (const auto& rec : records)
         {
-            uint16_t size = static_cast<uint16_t>(rec.size());
-            blob.insert(blob.end(), reinterpret_cast<const uint8_t*>(&size),
-                        reinterpret_cast<const uint8_t*>(&size) + sizeof(size));
+            test::appendBytes(blob, static_cast<uint16_t>(rec.size()));
             blob.insert(blob.end(), rec.begin(), rec.end());
         }
         return blob;
@@ -141,7 +144,7 @@ TEST_F(RomServiceTest, EmptyRecordHandledGracefully)
     ASSERT_EQ(static_cast<size_t>(n), sizeof(ChifPktHeader));
 
     // No data should have been accumulated
-    EXPECT_EQ(writer_->dataSize(), 0u);
+    EXPECT_EQ(writer_->dataSize(), 0U);
 }
 
 TEST_F(RomServiceTest, EndCommandFinalizesFile)
@@ -219,8 +222,7 @@ TEST_F(RomServiceTest, FullSequence)
     std::ifstream in(writer_->outputPath(), std::ios::binary);
     in.seekg(sizeof(MdrHeader));
 
-    Smbios3EntryPoint ep{};
-    in.read(reinterpret_cast<char*>(&ep), sizeof(ep));
+    auto ep = test::readValue<Smbios3EntryPoint>(in);
 
     EXPECT_EQ(ep.anchorString[0], '_');
     EXPECT_EQ(ep.anchorString[1], 'S');
