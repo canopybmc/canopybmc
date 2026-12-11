@@ -2,10 +2,13 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
+#include "wire.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -13,34 +16,86 @@ namespace chif
 {
 
 // MDR V2 header written at the start of /var/lib/smbios/smbios2.
-// Must match smbios-mdr's MDRSMBIOSHeader exactly (10 bytes).
+// Must match smbios-mdr's MDRSMBIOSHeader: [u8 directory version]
+// [u8 MDR type][u32 timestamp][u32 data size]
 struct MdrHeader
 {
-    uint8_t dirVer;
-    uint8_t mdrType;
-    uint32_t timestamp;
-    uint32_t dataSize;
-} __attribute__((packed));
+    static constexpr size_t wireSize = 10;
 
-static_assert(sizeof(MdrHeader) == 10, "MdrHeader must be 10 bytes");
+    uint8_t dirVer = 0;
+    uint8_t mdrType = 0;
+    uint32_t timestamp = 0;
+    uint32_t dataSize = 0;
+
+    void encode(wire::ByteWriter& w) const
+    {
+        w.u8(dirVer).u8(mdrType).u32(timestamp).u32(dataSize);
+    }
+
+    static MdrHeader decode(wire::ByteReader& r)
+    {
+        MdrHeader h;
+        h.dirVer = r.u8();
+        h.mdrType = r.u8();
+        h.timestamp = r.u32();
+        h.dataSize = r.u32();
+        return h;
+    }
+};
 
 // SMBIOS 3.0 Entry Point (24 bytes), placed immediately after MDR header.
 struct Smbios3EntryPoint
 {
-    std::array<uint8_t, 5> anchorString; // "_SM3_"
-    uint8_t checksum;
-    uint8_t entryPointLength;
-    uint8_t smbiosMajor;
-    uint8_t smbiosMinor;
-    uint8_t smbiosDocrev;
-    uint8_t entryPointRevision;
-    uint8_t reserved;
-    uint32_t structureTableMaxSize;
-    uint64_t structureTableAddress;
-} __attribute__((packed));
+    static constexpr size_t wireSize = 24;
+    static constexpr std::array<uint8_t, 5> anchor = {'_', 'S', 'M', '3', '_'};
 
-static_assert(sizeof(Smbios3EntryPoint) == 24,
-              "Smbios3EntryPoint must be 24 bytes");
+    uint8_t checksum = 0;
+    uint8_t entryPointLength = wireSize;
+    uint8_t smbiosMajor = 0;
+    uint8_t smbiosMinor = 0;
+    uint8_t smbiosDocrev = 0;
+    uint8_t entryPointRevision = 0;
+    uint32_t structureTableMaxSize = 0;
+    uint64_t structureTableAddress = 0;
+
+    void encode(wire::ByteWriter& w) const
+    {
+        w.bytes(anchor)
+            .u8(checksum)
+            .u8(entryPointLength)
+            .u8(smbiosMajor)
+            .u8(smbiosMinor)
+            .u8(smbiosDocrev)
+            .u8(entryPointRevision)
+            .u8(0) // reserved
+            .u32(structureTableMaxSize)
+            .u64(structureTableAddress);
+    }
+
+    static Smbios3EntryPoint decode(wire::ByteReader& r)
+    {
+        Smbios3EntryPoint ep;
+        r.skip(anchor.size());
+        ep.checksum = r.u8();
+        ep.entryPointLength = r.u8();
+        ep.smbiosMajor = r.u8();
+        ep.smbiosMinor = r.u8();
+        ep.smbiosDocrev = r.u8();
+        ep.entryPointRevision = r.u8();
+        r.skip(1);
+        ep.structureTableMaxSize = r.u32();
+        ep.structureTableAddress = r.u64();
+        return ep;
+    }
+
+    // The checksum that makes all bytes of the encoded entry point sum to
+    // zero (mod 256).
+    uint8_t computeChecksum() const;
+};
+
+static_assert(wire::Encodable<MdrHeader> && wire::Decodable<MdrHeader>);
+static_assert(wire::Encodable<Smbios3EntryPoint> &&
+              wire::Decodable<Smbios3EntryPoint>);
 
 // Safety limits for host-provided data
 inline constexpr size_t maxSmbiosDataSize = size_t{1024} * 1024; // 1 MiB
@@ -57,12 +112,13 @@ class SmbiosWriter
     // Begin a new SMBIOS session and clear any accumulated records.
     void begin();
 
-    // Append a single SMBIOS record (raw bytes including type/length/handle
-    // header and trailing double-null terminator).
-    void addRecord(std::span<const uint8_t> record);
+    // Append the SMBIOS records of a ROM blob:
+    //   [u32 count] count x ([u16 size][record of size bytes])
+    // Each record includes its formatted area and string set.
+    void addRecord(std::span<const uint8_t> blob);
 
     // Finalize: construct the SMBIOS 3.0 EP and MDR header, and write the
-    // smbios2 file atomically (write temp, rename). Returns true on success.
+    // smbios2 file atomically. Returns true on success.
     bool finalize();
 
     // Get the total accumulated data size (all records).
@@ -72,12 +128,13 @@ class SmbiosWriter
     std::filesystem::path outputPath() const;
 
   private:
+    // The directory version of the existing smbios2 file, so it keeps
+    // increasing across service restarts.
+    uint8_t previousDirVersion() const;
+
     std::filesystem::path dir;
     std::vector<uint8_t> records;
-    uint8_t directoryVersion{0};
-
-    // Compute the SMBIOS 3.0 EP checksum.
-    static uint8_t computeChecksum(const Smbios3EntryPoint& ep);
+    std::optional<uint8_t> directoryVersion;
 };
 
 } // namespace chif

@@ -8,14 +8,16 @@
 
 #include <fcntl.h>
 #include <sys/types.h>
-#include <unistd.h>
 
 #include <phosphor-logging/lg2.hpp>
+#include <stdplus/fd/atomic.hpp>
+#include <stdplus/fd/ops.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <expected>
 #include <filesystem>
 #include <fstream>
@@ -363,45 +365,25 @@ std::optional<std::vector<uint8_t>> EvStorage::readFile() const
 
 bool EvStorage::saveFile(std::span<const uint8_t> image)
 {
-    auto tmp = path;
-    tmp += ".tmp";
-
-    bool ok = false;
-    if (auto fd = UniqueFd::open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600))
+    try
     {
-        ok = pwriteAll(*fd, image, 0) && ::fsync(fd->get()) == 0;
+        stdplus::fd::AtomicWriter file(path, 0600);
+        stdplus::fd::writeExact(file, image);
+        file.commit();
     }
-    else
+    catch (const std::exception& e)
     {
-        lg2::error("EV storage: failed to create {PATH}: {ERR}", "PATH",
-                   tmp.string(), "ERR", fd.error().message());
-    }
-
-    std::error_code ec;
-    if (ok)
-    {
-        std::filesystem::rename(tmp, path, ec);
-        ok = !ec;
-    }
-    if (!ok)
-    {
-        lg2::error("EV storage: failed to write {PATH}", "PATH", path.string());
-        std::filesystem::remove(tmp, ec);
+        lg2::error("EV storage: failed to write {PATH}: {ERR}", "PATH",
+                   path.string(), "ERR", e.what());
 
         // Once SRAM moves on by two slots, a stale file would look like a
         // change by an older BMC image on the next load, so drop it.
         if (sramBase)
         {
+            std::error_code ec;
             std::filesystem::remove(path, ec);
         }
         return false;
-    }
-
-    auto dir = path.parent_path();
-    if (auto dirFd =
-            UniqueFd::open(dir.empty() ? "." : dir, O_RDONLY | O_DIRECTORY))
-    {
-        ::fsync(dirFd->get());
     }
     return true;
 }

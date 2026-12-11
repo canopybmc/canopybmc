@@ -2,24 +2,40 @@
 // Copyright (C) 2026 9elements GmbH
 #include "smbios_writer.hpp"
 
+#include "wire.hpp"
+
 #include <phosphor-logging/lg2.hpp>
+#include <stdplus/fd/atomic.hpp>
+#include <stdplus/fd/ops.hpp>
 
 #include <array>
-#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <ios>
-#include <ostream>
+#include <numeric>
 #include <span>
 #include <system_error>
 #include <utility>
 
 namespace chif
 {
+
+uint8_t Smbios3EntryPoint::computeChecksum() const
+{
+    Smbios3EntryPoint ep = *this;
+    ep.checksum = 0;
+    std::array<uint8_t, wireSize> raw{};
+    wire::ByteWriter w(raw);
+    w << ep;
+    const auto sum = std::accumulate(
+        raw.begin(), raw.end(), uint8_t{0},
+        [](uint8_t a, uint8_t b) { return static_cast<uint8_t>(a + b); });
+    return static_cast<uint8_t>(-sum);
+}
 
 SmbiosWriter::SmbiosWriter(std::filesystem::path dir) : dir(std::move(dir)) {}
 
@@ -29,18 +45,16 @@ void SmbiosWriter::begin()
     lg2::info("SMBIOS reception started");
 }
 
-void SmbiosWriter::addRecord(std::span<const uint8_t> record)
+void SmbiosWriter::addRecord(std::span<const uint8_t> blob)
 {
-    // HPE ROM blob format: uint32 count, then count repetitions of a
-    // uint16 size followed by an SMBIOS record.
-    // Strip the wrapper and extract raw SMBIOS records for smbios-mdr.
-    if (record.size() < 6)
+    wire::ByteReader r(blob);
+    auto count = r.u32();
+    if (!r.ok())
     {
-        return; // too small for even one record
+        lg2::warning("SMBIOS blob of {SIZE} bytes is too short", "SIZE",
+                     blob.size());
+        return;
     }
-
-    uint32_t count = 0;
-    std::memcpy(&count, record.data(), sizeof(count));
 
     if (count > maxRecordsPerBlob)
     {
@@ -49,19 +63,18 @@ void SmbiosWriter::addRecord(std::span<const uint8_t> record)
         count = maxRecordsPerBlob;
     }
 
-    size_t offset = sizeof(count);
-    for (uint32_t i = 0; i < count && offset + 2 <= record.size(); i++)
+    for (uint32_t i = 0; i < count; i++)
     {
-        uint16_t recSize = 0;
-        std::memcpy(&recSize, record.data() + offset, sizeof(recSize));
-        offset += sizeof(recSize);
-
-        if (recSize == 0 || offset + recSize > record.size())
+        const auto size = r.u16();
+        const auto record = r.bytes(size);
+        if (!r.ok() || size == 0)
         {
+            lg2::debug("SMBIOS blob ends after {CNT} of {TOTAL} records", "CNT",
+                       i, "TOTAL", count);
             break;
         }
 
-        if (records.size() + recSize > maxSmbiosDataSize)
+        if (records.size() + size > maxSmbiosDataSize)
         {
             lg2::warning("SMBIOS data limit reached ({MAX} bytes), "
                          "discarding further records",
@@ -69,9 +82,9 @@ void SmbiosWriter::addRecord(std::span<const uint8_t> record)
             break;
         }
 
-        records.insert(records.end(), record.data() + offset,
-                       record.data() + offset + recSize);
-        offset += recSize;
+        lg2::debug("SMBIOS record type {TYPE}, {SIZE} bytes", "TYPE", record[0],
+                   "SIZE", size);
+        records.insert(records.end(), record.begin(), record.end());
     }
 }
 
@@ -85,27 +98,15 @@ std::filesystem::path SmbiosWriter::outputPath() const
     return dir / "smbios2";
 }
 
-static void writeBytes(std::ostream& out, const void* data, size_t size)
+uint8_t SmbiosWriter::previousDirVersion() const
 {
-    out.write(static_cast<const char*>(data),
-              static_cast<std::streamsize>(size));
-}
-
-uint8_t SmbiosWriter::computeChecksum(const Smbios3EntryPoint& ep)
-{
-    // Checksum: all bytes of the EP must sum to zero (mod 256).
-    // We compute the checksum field as -(sum of all other bytes).
-    const auto bytes = std::bit_cast<std::array<uint8_t, sizeof(ep)>>(ep);
-    uint8_t sum = 0;
-    for (size_t i = 0; i < sizeof(ep); i++)
+    std::ifstream in(outputPath(), std::ios::binary);
+    std::array<char, 1> version{};
+    if (!in.read(version.data(), version.size()))
     {
-        if (i == offsetof(Smbios3EntryPoint, checksum))
-        {
-            continue; // skip the checksum field itself
-        }
-        sum += bytes[i];
+        return 0;
     }
-    return static_cast<uint8_t>(-sum);
+    return static_cast<uint8_t>(version[0]);
 }
 
 bool SmbiosWriter::finalize()
@@ -116,7 +117,6 @@ bool SmbiosWriter::finalize()
         return false;
     }
 
-    // Ensure the output directory exists
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     if (ec)
@@ -126,76 +126,52 @@ bool SmbiosWriter::finalize()
         return false;
     }
 
-    // Build SMBIOS 3.0 Entry Point
-    Smbios3EntryPoint ep{};
-    ep.anchorString[0] = '_';
-    ep.anchorString[1] = 'S';
-    ep.anchorString[2] = 'M';
-    ep.anchorString[3] = '3';
-    ep.anchorString[4] = '_';
-    ep.entryPointLength = sizeof(Smbios3EntryPoint); // 0x18
+    Smbios3EntryPoint ep;
     ep.smbiosMajor = 3;
     ep.smbiosMinor = 3;
-    ep.smbiosDocrev = 0;
     ep.entryPointRevision = 0x01;
-    ep.reserved = 0;
     ep.structureTableMaxSize = static_cast<uint32_t>(records.size());
-    ep.structureTableAddress = 0; // not used by smbios-mdr (file-based)
-    ep.checksum = computeChecksum(ep);
+    // structureTableAddress is not used by the file-based smbios-mdr.
+    ep.checksum = ep.computeChecksum();
 
-    // Build MDR header
-    directoryVersion++;
-    auto now = std::chrono::system_clock::now();
-    auto epoch =
-        std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch())
-            .count();
-
-    MdrHeader mdr{};
-    mdr.dirVer = directoryVersion;
-    mdr.mdrType = 2;
-    mdr.timestamp = static_cast<uint32_t>(epoch);
-    mdr.dataSize =
-        static_cast<uint32_t>(sizeof(Smbios3EntryPoint) + records.size());
-
-    // Write to temp file, then atomic rename
-    auto tempPath = dir / "smbios_temp";
-    auto finalPath = outputPath();
-
+    if (!directoryVersion)
     {
-        std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
-        if (!out)
-        {
-            lg2::error("Failed to open temp file {PATH}", "PATH",
-                       tempPath.string());
-            return false;
-        }
-
-        writeBytes(out, &mdr, sizeof(mdr));
-        writeBytes(out, &ep, sizeof(ep));
-        writeBytes(out, records.data(), records.size());
-
-        if (!out)
-        {
-            lg2::error("Failed to write SMBIOS data to {PATH}", "PATH",
-                       tempPath.string());
-            return false;
-        }
+        directoryVersion = previousDirVersion();
     }
+    const auto version = static_cast<uint8_t>(*directoryVersion + 1);
 
-    // Atomic rename
-    std::filesystem::rename(tempPath, finalPath, ec);
-    if (ec)
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    const MdrHeader mdr{
+        .dirVer = version,
+        .mdrType = 2,
+        .timestamp = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(now).count()),
+        .dataSize =
+            static_cast<uint32_t>(Smbios3EntryPoint::wireSize + records.size()),
+    };
+
+    std::array<uint8_t, MdrHeader::wireSize + Smbios3EntryPoint::wireSize>
+        header{};
+    wire::ByteWriter w(header);
+    w << mdr << ep;
+
+    try
     {
-        lg2::error("Failed to rename {SRC} to {DST}: {ERR}", "SRC",
-                   tempPath.string(), "DST", finalPath.string(), "ERR",
-                   ec.message());
+        stdplus::fd::AtomicWriter file(outputPath(), 0644);
+        stdplus::fd::writeExact(file, header);
+        stdplus::fd::writeExact(file, records);
+        file.commit();
+    }
+    catch (const std::exception& e)
+    {
+        lg2::error("Failed to write {PATH}: {ERR}", "PATH",
+                   outputPath().string(), "ERR", e.what());
         return false;
     }
+    directoryVersion = version;
 
     lg2::info("SMBIOS data written: {SIZE} bytes, dir_version={VER}", "SIZE",
-              sizeof(mdr) + sizeof(ep) + records.size(), "VER",
-              directoryVersion);
-
+              header.size() + records.size(), "VER", version);
     return true;
 }
 
