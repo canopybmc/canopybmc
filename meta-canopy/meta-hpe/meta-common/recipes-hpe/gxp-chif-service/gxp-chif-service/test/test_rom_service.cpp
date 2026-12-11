@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 9elements GmbH
 
-#include "byte_helpers.hpp"
 #include "protocol.hpp"
 #include "rom_service.hpp"
 #include "smbios_writer.hpp"
+#include "wire.hpp"
 #include "wire_helpers.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <iterator>
 #include <memory>
 #include <span>
 #include <vector>
@@ -55,14 +56,13 @@ class RomServiceTest : public ::testing::Test
     static std::vector<uint8_t> wrapInBlob(
         const std::vector<std::vector<uint8_t>>& records)
     {
-        std::vector<uint8_t> blob;
-        test::appendBytes(blob, static_cast<uint32_t>(records.size()));
+        test::PacketBuilder b;
+        b.u32(static_cast<uint32_t>(records.size()));
         for (const auto& rec : records)
         {
-            test::appendBytes(blob, static_cast<uint16_t>(rec.size()));
-            blob.insert(blob.end(), rec.begin(), rec.end());
+            b.u16(static_cast<uint16_t>(rec.size())).bytes(rec);
         }
-        return blob;
+        return b.get();
     }
 
     std::filesystem::path testDir;
@@ -212,19 +212,15 @@ TEST_F(RomServiceTest, FullSequence)
 
     // Read and verify the SMBIOS 3.0 EP
     std::ifstream in(writer->outputPath(), std::ios::binary);
-    in.seekg(sizeof(MdrHeader));
-
-    auto ep = test::readValue<Smbios3EntryPoint>(in);
-
-    EXPECT_EQ(ep.anchorString[0], '_');
-    EXPECT_EQ(ep.anchorString[1], 'S');
-    EXPECT_EQ(ep.anchorString[2], 'M');
-    EXPECT_EQ(ep.anchorString[3], '3');
-    EXPECT_EQ(ep.anchorString[4], '_');
+    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
+                              std::istreambuf_iterator<char>());
+    ASSERT_GE(data.size(), MdrHeader::wireSize + Smbios3EntryPoint::wireSize);
+    wire::ByteReader r(
+        std::span<const uint8_t>(data).subspan(MdrHeader::wireSize));
+    auto ep = Smbios3EntryPoint::decode(r);
     EXPECT_EQ(ep.smbiosMajor, 3);
     EXPECT_EQ(ep.smbiosMinor, 3);
-    EXPECT_EQ(ep.structureTableMaxSize,
-              static_cast<uint32_t>(rec1.size() + rec17.size()));
+    EXPECT_EQ(ep.structureTableMaxSize, rec1.size() + rec17.size());
 }
 
 TEST_F(RomServiceTest, BlobCommand)

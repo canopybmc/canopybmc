@@ -16,6 +16,7 @@ libsystemd_dep = dependency('libsystemd')
 sdbusplus_dep = dependency('sdbusplus')
 phosphor_dbus_dep = dependency('phosphor-dbus-interfaces')
 phosphor_logging_dep = dependency('phosphor-logging')
+stdplus_dep = dependency('stdplus')
 zlib_dep = dependency('zlib')
 cli11_dep = dependency('CLI11')
 
@@ -42,6 +43,7 @@ core_deps = [
     phosphor_dbus_dep,
     phosphor_logging_dep,
     sdbusplus_dep,
+    stdplus_dep,
     zlib_dep,
 ]
 

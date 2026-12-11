@@ -1,32 +1,75 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 9elements GmbH
 
-#include "byte_helpers.hpp"
 #include "smbios_writer.hpp"
+#include "wire.hpp"
+#include "wire_helpers.hpp"
 
-#include <array>
-#include <bit>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <iterator>
 #include <memory>
+#include <numeric>
+#include <span>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
 
-using namespace chif;
+namespace chif::test
+{
+namespace
+{
+
+constexpr size_t headersSize =
+    MdrHeader::wireSize + Smbios3EntryPoint::wireSize;
+
+// Minimal SMBIOS Type 1 record (System Information): formatted area of 27
+// bytes and one string.
+std::vector<uint8_t> makeType1Record()
+{
+    std::vector<uint8_t> rec = {0x01, 0x1B, 0x01, 0x00};
+    rec.resize(0x1B, 0x00);
+    rec.insert(rec.end(), {'T', 'e', 's', 't', 0x00, 0x00});
+    return rec;
+}
+
+// Minimal SMBIOS Type 17 record (Memory Device), SMBIOS 3.3 length.
+std::vector<uint8_t> makeType17Record()
+{
+    std::vector<uint8_t> rec = {0x11, 0x54, 0x11, 0x00};
+    rec.resize(0x54, 0x00);
+    rec.insert(rec.end(), {'D', 'I', 'M', 'M', 0x00, 0x00});
+    return rec;
+}
+
+// HPE ROM blob: [u32 count] count x ([u16 size][record])
+std::vector<uint8_t> wrapInBlob(
+    const std::vector<std::vector<uint8_t>>& records)
+{
+    PacketBuilder b;
+    b.u32(static_cast<uint32_t>(records.size()));
+    for (const auto& rec : records)
+    {
+        b.u16(static_cast<uint16_t>(rec.size())).bytes(rec);
+    }
+    return b.get();
+}
 
 class SmbiosWriterTest : public ::testing::Test
 {
   protected:
     void SetUp() override
     {
-        // Use a temporary directory for test output
-        testDir = std::filesystem::temp_directory_path() / "chif_test_smbios";
-        std::filesystem::create_directories(testDir);
+        testDir = std::filesystem::temp_directory_path() /
+                  ("chif_test_smbios_" + std::to_string(::getpid()));
+        std::filesystem::remove_all(testDir);
         writer = std::make_unique<SmbiosWriter>(testDir);
     }
 
@@ -35,251 +78,172 @@ class SmbiosWriterTest : public ::testing::Test
         std::filesystem::remove_all(testDir);
     }
 
+    void writeRecords(const std::vector<std::vector<uint8_t>>& records)
+    {
+        writer->begin();
+        writer->addRecord(wrapInBlob(records));
+        ASSERT_TRUE(writer->finalize());
+    }
+
+    std::vector<uint8_t> output() const
+    {
+        std::ifstream in(writer->outputPath(), std::ios::binary);
+        return {std::istreambuf_iterator<char>(in),
+                std::istreambuf_iterator<char>()};
+    }
+
+    MdrHeader mdr() const
+    {
+        auto data = output();
+        wire::ByteReader r(data);
+        return MdrHeader::decode(r);
+    }
+
+    std::vector<uint8_t> entryPointBytes() const
+    {
+        auto data = output();
+        return {data.begin() + MdrHeader::wireSize, data.begin() + headersSize};
+    }
+
+    Smbios3EntryPoint entryPoint() const
+    {
+        auto raw = entryPointBytes();
+        wire::ByteReader r(raw);
+        return Smbios3EntryPoint::decode(r);
+    }
+
     std::filesystem::path testDir;
     std::unique_ptr<SmbiosWriter> writer;
-
-    // Create a minimal SMBIOS Type 1 record (System Information)
-    // with proper double-null terminator
-    static std::vector<uint8_t> makeType1Record()
-    {
-        // Minimal Type 1: 4-byte header (type, length, handle) +
-        // enough data to be valid + double-null string terminator
-        std::vector<uint8_t> rec = {
-            0x01, // type = 1 (System Information)
-            0x1B, // length = 27 (min for type 1 v2.4)
-            0x01,
-            0x00, // handle = 0x0001
-        };
-        // Fill formatted area with zeros to reach length
-        rec.resize(0x1B, 0x00);
-        // String table: manufacturer string + double null
-        rec.push_back('T');
-        rec.push_back('e');
-        rec.push_back('s');
-        rec.push_back('t');
-        rec.push_back(0x00); // end of string
-        rec.push_back(0x00); // end of string table (double null)
-        return rec;
-    }
-
-    // Create a minimal SMBIOS Type 17 record (Memory Device)
-    static std::vector<uint8_t> makeType17Record()
-    {
-        std::vector<uint8_t> rec = {
-            0x11, // type = 17 (Memory Device)
-            0x54, // length = 84 (v3.3+)
-            0x11,
-            0x00, // handle = 0x0011
-        };
-        rec.resize(0x54, 0x00);
-        // String: part number
-        rec.push_back('D');
-        rec.push_back('I');
-        rec.push_back('M');
-        rec.push_back('M');
-        rec.push_back(0x00);
-        rec.push_back(0x00);
-        return rec;
-    }
-
-    // Wrap raw SMBIOS records in HPE ROM blob format for addRecord().
-    // Format: uint32_t count, then count x (uint16_t size + raw record).
-    static std::vector<uint8_t> wrapInBlob(
-        const std::vector<std::vector<uint8_t>>& records)
-    {
-        std::vector<uint8_t> blob;
-        test::appendBytes(blob, static_cast<uint32_t>(records.size()));
-        for (const auto& rec : records)
-        {
-            test::appendBytes(blob, static_cast<uint16_t>(rec.size()));
-            blob.insert(blob.end(), rec.begin(), rec.end());
-        }
-        return blob;
-    }
 };
 
 TEST_F(SmbiosWriterTest, EmptyFinalize)
 {
     writer->begin();
-    // Finalize with no records should fail
     EXPECT_FALSE(writer->finalize());
 }
 
 TEST_F(SmbiosWriterTest, SingleRecord)
 {
-    writer->begin();
     auto rec = makeType1Record();
-    auto blob = wrapInBlob({rec});
-    writer->addRecord(blob);
+    writer->begin();
+    writer->addRecord(wrapInBlob({rec}));
     EXPECT_EQ(writer->dataSize(), rec.size());
-
     ASSERT_TRUE(writer->finalize());
 
-    // Verify the output file exists
-    auto path = writer->outputPath();
-    ASSERT_TRUE(std::filesystem::exists(path));
-
-    // Read back the file
-    std::ifstream in(path, std::ios::binary);
-    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
-                              std::istreambuf_iterator<char>());
-
-    // File = MDR header (10) + SMBIOS 3.0 EP (24) + record data
-    ASSERT_EQ(data.size(),
-              sizeof(MdrHeader) + sizeof(Smbios3EntryPoint) + rec.size());
+    EXPECT_EQ(output().size(), headersSize + rec.size());
 }
 
 TEST_F(SmbiosWriterTest, MdrHeaderFields)
 {
-    writer->begin();
     auto rec = makeType1Record();
-    auto blob = wrapInBlob({rec});
-    writer->addRecord(blob);
-    ASSERT_TRUE(writer->finalize());
+    writeRecords({rec});
 
-    std::ifstream in(writer->outputPath(), std::ios::binary);
-    auto mdr = test::readValue<MdrHeader>(in);
-
-    EXPECT_EQ(mdr.dirVer, 1U); // first finalize
-    EXPECT_EQ(mdr.mdrType, 2U);
-    EXPECT_GT(auto{mdr.timestamp}, 0U);
-    EXPECT_EQ(auto{mdr.dataSize},
-              static_cast<uint32_t>(sizeof(Smbios3EntryPoint) + rec.size()));
+    auto hdr = mdr();
+    EXPECT_EQ(hdr.dirVer, 1U);
+    EXPECT_EQ(hdr.mdrType, 2U);
+    EXPECT_GT(hdr.timestamp, 0U);
+    EXPECT_EQ(hdr.dataSize, Smbios3EntryPoint::wireSize + rec.size());
 }
 
-TEST_F(SmbiosWriterTest, Smbios3EntryPointAnchor)
+TEST_F(SmbiosWriterTest, Smbios3EntryPointFields)
 {
-    writer->begin();
     auto rec = makeType1Record();
-    auto blob = wrapInBlob({rec});
-    writer->addRecord(blob);
-    ASSERT_TRUE(writer->finalize());
+    writeRecords({rec});
 
-    std::ifstream in(writer->outputPath(), std::ios::binary);
-    // Skip MDR header
-    in.seekg(sizeof(MdrHeader));
-
-    auto ep = test::readValue<Smbios3EntryPoint>(in);
-
-    // Verify anchor string "_SM3_"
-    EXPECT_EQ(ep.anchorString[0], '_');
-    EXPECT_EQ(ep.anchorString[1], 'S');
-    EXPECT_EQ(ep.anchorString[2], 'M');
-    EXPECT_EQ(ep.anchorString[3], '3');
-    EXPECT_EQ(ep.anchorString[4], '_');
-
-    // Version 3.3
+    auto raw = entryPointBytes();
+    EXPECT_TRUE(
+        std::ranges::equal(std::span(raw).first(5), Smbios3EntryPoint::anchor));
+    auto ep = entryPoint();
     EXPECT_EQ(ep.smbiosMajor, 3);
     EXPECT_EQ(ep.smbiosMinor, 3);
-
-    // Entry point length
-    EXPECT_EQ(ep.entryPointLength, sizeof(Smbios3EntryPoint));
-
-    // Entry point revision
+    EXPECT_EQ(ep.entryPointLength, Smbios3EntryPoint::wireSize);
     EXPECT_EQ(ep.entryPointRevision, 0x01);
-
-    // Structure table max size = record data size
-    EXPECT_EQ(auto{ep.structureTableMaxSize},
-              static_cast<uint32_t>(rec.size()));
+    EXPECT_EQ(ep.structureTableMaxSize, rec.size());
 }
 
 TEST_F(SmbiosWriterTest, Smbios3Checksum)
 {
-    writer->begin();
-    auto blob = wrapInBlob({makeType1Record()});
-    writer->addRecord(blob);
-    ASSERT_TRUE(writer->finalize());
+    writeRecords({makeType1Record()});
 
-    std::ifstream in(writer->outputPath(), std::ios::binary);
-    in.seekg(sizeof(MdrHeader));
-
-    auto ep = test::readValue<Smbios3EntryPoint>(in);
-
-    // Verify checksum: all bytes of EP must sum to zero
-    auto bytes = std::bit_cast<std::array<uint8_t, sizeof(ep)>>(ep);
-    uint8_t sum = 0;
-    for (size_t i = 0; i < sizeof(ep); i++)
-    {
-        sum += bytes[i];
-    }
-    EXPECT_EQ(sum, 0U) << "SMBIOS 3.0 EP checksum verification failed";
+    auto raw = entryPointBytes();
+    auto sum = std::accumulate(raw.begin(), raw.end(), 0U);
+    EXPECT_EQ(sum % 256, 0U);
 }
 
 TEST_F(SmbiosWriterTest, MultipleRecords)
 {
-    writer->begin();
     auto rec1 = makeType1Record();
     auto rec17 = makeType17Record();
-    auto blob1 = wrapInBlob({rec1});
-    auto blob17 = wrapInBlob({rec17});
-    writer->addRecord(blob1);
-    writer->addRecord(blob17);
-
+    writer->begin();
+    writer->addRecord(wrapInBlob({rec1}));
+    writer->addRecord(wrapInBlob({rec17}));
     EXPECT_EQ(writer->dataSize(), rec1.size() + rec17.size());
     ASSERT_TRUE(writer->finalize());
 
-    std::ifstream in(writer->outputPath(), std::ios::binary);
-    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
-                              std::istreambuf_iterator<char>());
+    EXPECT_EQ(output().size(), headersSize + rec1.size() + rec17.size());
+}
 
-    size_t expected = sizeof(MdrHeader) + sizeof(Smbios3EntryPoint) +
-                      rec1.size() + rec17.size();
-    EXPECT_EQ(data.size(), expected);
+TEST_F(SmbiosWriterTest, BlobWithSeveralRecords)
+{
+    auto rec1 = makeType1Record();
+    auto rec17 = makeType17Record();
+    writer->begin();
+    writer->addRecord(wrapInBlob({rec1, rec17}));
+    EXPECT_EQ(writer->dataSize(), rec1.size() + rec17.size());
+}
+
+TEST_F(SmbiosWriterTest, TruncatedBlobKeepsCompleteRecords)
+{
+    auto rec1 = makeType1Record();
+    auto blob = wrapInBlob({rec1, makeType17Record()});
+    blob.resize(blob.size() - 10);
+
+    writer->begin();
+    writer->addRecord(blob);
+    EXPECT_EQ(writer->dataSize(), rec1.size());
+
+    writer->begin();
+    writer->addRecord(std::span(blob).first(3));
+    EXPECT_EQ(writer->dataSize(), 0U);
 }
 
 TEST_F(SmbiosWriterTest, DirectoryVersionIncrements)
 {
-    // First write
-    writer->begin();
-    auto blob1 = wrapInBlob({makeType1Record()});
-    writer->addRecord(blob1);
-    ASSERT_TRUE(writer->finalize());
-
-    std::ifstream in1(writer->outputPath(), std::ios::binary);
-    auto mdr1 = test::readValue<MdrHeader>(in1);
-    in1.close();
-
-    // Second write
-    writer->begin();
-    auto blob2 = wrapInBlob({makeType17Record()});
-    writer->addRecord(blob2);
-    ASSERT_TRUE(writer->finalize());
-
-    std::ifstream in2(writer->outputPath(), std::ios::binary);
-    auto mdr2 = test::readValue<MdrHeader>(in2);
-
-    EXPECT_EQ(mdr2.dirVer, mdr1.dirVer + 1);
+    writeRecords({makeType1Record()});
+    const auto first = mdr().dirVer;
+    writeRecords({makeType17Record()});
+    EXPECT_EQ(mdr().dirVer, first + 1);
 }
 
-TEST_F(SmbiosWriterTest, AtomicWrite)
+TEST_F(SmbiosWriterTest, DirectoryVersionSurvivesRestart)
 {
-    writer->begin();
-    auto blob = wrapInBlob({makeType1Record()});
-    writer->addRecord(blob);
-    ASSERT_TRUE(writer->finalize());
+    writeRecords({makeType1Record()});
+    writeRecords({makeType1Record()});
+    ASSERT_EQ(mdr().dirVer, 2);
 
-    // The temp file should not exist after finalize
-    auto tempPath = testDir / "smbios_temp";
-    EXPECT_FALSE(std::filesystem::exists(tempPath));
+    // A new writer, as after a service restart, continues from the file.
+    writer = std::make_unique<SmbiosWriter>(testDir);
+    writeRecords({makeType1Record()});
+    EXPECT_EQ(mdr().dirVer, 3);
+}
 
-    // The final file should exist
-    EXPECT_TRUE(std::filesystem::exists(writer->outputPath()));
+TEST_F(SmbiosWriterTest, NoTemporaryFileLeftBehind)
+{
+    writeRecords({makeType1Record()});
+    for (const auto& entry : std::filesystem::directory_iterator(testDir))
+    {
+        EXPECT_EQ(entry.path().filename(), "smbios2");
+    }
 }
 
 TEST_F(SmbiosWriterTest, RecordDataPreserved)
 {
-    writer->begin();
     auto rec = makeType1Record();
-    auto blob = wrapInBlob({rec});
-    writer->addRecord(blob);
-    ASSERT_TRUE(writer->finalize());
+    writeRecords({rec});
 
-    std::ifstream in(writer->outputPath(), std::ios::binary);
-
-    // Skip MDR header + EP
-    in.seekg(sizeof(MdrHeader) + sizeof(Smbios3EntryPoint));
-
-    auto readBack = test::readBytes(in, rec.size());
-
-    EXPECT_EQ(readBack, rec) << "Record data not preserved in output file";
+    auto data = output();
+    EXPECT_TRUE(std::ranges::equal(std::span(data).subspan(headersSize), rec));
 }
+
+} // namespace
+} // namespace chif::test

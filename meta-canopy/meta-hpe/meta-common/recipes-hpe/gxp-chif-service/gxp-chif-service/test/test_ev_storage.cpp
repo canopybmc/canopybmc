@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 using namespace chif;
@@ -269,9 +270,12 @@ TEST_F(EvStorageTest, NoTemporaryFileLeftBehind)
     ASSERT_TRUE(evs.load());
     ASSERT_TRUE(evs.set("A", bytes({1})));
 
-    auto tmp = file;
-    tmp += ".tmp";
-    EXPECT_FALSE(fs::exists(tmp));
+    std::vector<fs::path> files;
+    for (const auto& entry : fs::directory_iterator(dir))
+    {
+        files.push_back(entry.path());
+    }
+    EXPECT_THAT(files, ::testing::UnorderedElementsAre(file, sram));
 }
 
 TEST_F(EvStorageTest, ForeignSramContentIsReplaced)

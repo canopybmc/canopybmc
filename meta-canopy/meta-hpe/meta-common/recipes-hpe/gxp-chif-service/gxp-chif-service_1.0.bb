@@ -27,6 +27,7 @@ DEPENDS += " \
     sdbusplus \
     phosphor-dbus-interfaces \
     phosphor-logging \
+    stdplus \
     zlib \
     cli11 \
     ${@bb.utils.contains('PTEST_ENABLED', '1', 'gtest gmock', '', d)} \
