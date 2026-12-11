@@ -3,6 +3,7 @@
 #pragma once
 
 #include "ev_storage.hpp"
+#include "platform_info.hpp"
 #include "protocol.hpp"
 
 #include <sdbusplus/bus.hpp>
@@ -103,9 +104,9 @@ inline constexpr uint16_t smifCmdPlatDefV2End = 0x0207;
 class SmifService : public ServiceHandler
 {
   public:
-    explicit SmifService(EvStorage& evStorage, sdbusplus::bus_t* bus = nullptr,
-                         std::unordered_map<uint8_t, int> segmentBusMap = {},
-                         std::string netInterface = "eth0");
+    SmifService(EvStorage& evStorage, const PlatformInfo& platform,
+                sdbusplus::bus_t* bus = nullptr,
+                std::string netInterface = "eth0");
 
     HandlerResult handle(const Request& req, std::span<uint8_t> reply) override;
 
@@ -148,10 +149,6 @@ class SmifService : public ServiceHandler
     void ipv4Config(const Request& req, Writer& writer);
     void nicConfig(const Request& req, Writer& writer);
     void ipv6Config(const Request& req, Writer& writer);
-
-    static std::string readDtString(const char* path);
-    // Maps "HPE ProLiant DL365 Gen11" to "DL365G11".
-    static std::string deriveShortProductId(const std::string& model);
 
     EvStorage& evStorage;
     sdbusplus::bus_t* bus;

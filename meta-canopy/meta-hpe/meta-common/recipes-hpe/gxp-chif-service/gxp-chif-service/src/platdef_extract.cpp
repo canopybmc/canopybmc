@@ -12,24 +12,18 @@
 
 #include "flash.hpp"
 #include "uefi_fv.hpp"
-#include "utils.hpp"
 #include "wire.hpp"
 
 #include <zlib.h>
 
 #include <phosphor-logging/lg2.hpp>
-#include <sdbusplus/bus.hpp>
-#include <xyz/openbmc_project/Inventory/Item/Board/Motherboard/common.hpp>
 
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
-#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -44,12 +38,6 @@ namespace chif
 
 namespace
 {
-
-using Motherboard = sdbusplus::common::xyz::openbmc_project::inventory::item::
-    board::Motherboard;
-
-constexpr auto inventoryPath = "/xyz/openbmc_project/inventory";
-constexpr auto productIdProperty = "ProductId";
 
 constexpr std::string_view bundleSignature = "$PlatdefBundle1$";
 
@@ -397,49 +385,6 @@ std::vector<uint8_t> decompressPlatDef(std::span<const uint8_t> table)
     lg2::info("PlatDef: decompressed {SZ} bytes ({CNT} records)", "SZ", size,
               "CNT", hdr.recordCount);
     return result;
-}
-
-std::optional<uint16_t> readPlatformId(sdbusplus::bus_t& bus)
-{
-    auto subtree = getSubtree(bus, inventoryPath, 0, {Motherboard::interface});
-    if (subtree.empty())
-    {
-        lg2::warning("PlatDef: no motherboard inventory object below {PATH}",
-                     "PATH", inventoryPath);
-        return std::nullopt;
-    }
-
-    for (const auto& [path, services] : subtree)
-    {
-        for (const auto& service : std::views::keys(services))
-        {
-            auto value = getProperty<uint64_t>(
-                bus, service.c_str(), path.c_str(), Motherboard::interface,
-                productIdProperty);
-            if (!value)
-            {
-                continue;
-            }
-
-            if (*value > std::numeric_limits<uint16_t>::max())
-            {
-                lg2::warning("PlatDef: {PROP} {VAL} on {PATH} is not a "
-                             "12-bit platform ID",
-                             "PROP", productIdProperty, "VAL", *value, "PATH",
-                             path);
-                continue;
-            }
-
-            auto id = static_cast<uint16_t>(*value);
-            lg2::info("PlatDef: platform ID {PID} from {PATH}", "PID", lg2::hex,
-                      id, "PATH", path);
-            return id;
-        }
-    }
-
-    lg2::warning("PlatDef: {PROP} not readable on any motherboard object",
-                 "PROP", productIdProperty);
-    return std::nullopt;
 }
 
 std::vector<uint8_t> extractPlatDef(const FlashReader& rom,

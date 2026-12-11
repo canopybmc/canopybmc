@@ -4,8 +4,6 @@
 
 #include "flash.hpp"
 
-#include <sdbusplus/bus.hpp>
-
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -15,10 +13,6 @@
 
 namespace chif
 {
-
-// Read the platform (CPLD board) ID from the ProductId property of the
-// motherboard inventory object. Returns nullopt if inventory is unavailable.
-std::optional<uint16_t> readPlatformId(sdbusplus::bus_t& bus);
 
 // Largest decompressed PlatDef the service accepts.
 inline constexpr size_t maxPlatDefSize = size_t{512} * 1024;

@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (C) 2026 9elements GmbH
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace chif
+{
+
+struct PlatformInfo
+{
+    // CPLD server ID ("hpe,server-id"), which selects the PlatDef bundle
+    std::optional<uint16_t> serverId;
+    // System serial number ("serial-number")
+    std::string serial;
+    // Model name ("model"), e.g. "HPE ProLiant DL365 Gen11"
+    std::string model;
+
+    // The short product ID the BIOS expects, e.g. "DL365G11".
+    std::string productId() const;
+
+    static PlatformInfo read(
+        const std::filesystem::path& root = "/proc/device-tree");
+};
+
+// Maps "HPE ProLiant DL365 Gen11" to "DL365G11".
+std::string shortProductId(std::string_view model);
+
+} // namespace chif

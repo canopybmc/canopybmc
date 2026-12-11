@@ -27,6 +27,7 @@ tests = [
     'net_packets',
     'platdef_extract',
     'platdef_query',
+    'platform_info',
     'protocol',
     'rom_service',
     'smbios_writer',
