@@ -9,6 +9,7 @@
 #include "health_service.hpp"
 #include "mdr_bridge.hpp"
 #include "platdef_extract.hpp"
+#include "platform_info.hpp"
 #include "rom_service.hpp"
 #include "smbios_writer.hpp"
 #include "smif_service.hpp"
@@ -19,8 +20,6 @@
 
 #include <phosphor-logging/lg2.hpp>
 #include <sdbusplus/bus.hpp>
-#include <sdbusplus/bus/match.hpp>
-#include <sdbusplus/message.hpp>
 #include <sdbusplus/server/object.hpp>
 #include <xyz/openbmc_project/Common/FactoryReset/server.hpp>
 #include <xyz/openbmc_project/Common/error.hpp>
@@ -29,15 +28,14 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <system_error>
 #include <utility>
-#include <vector>
 
 namespace
 {
 constexpr auto chifDevice = "/dev/chif24";
 constexpr auto dbusName = "xyz.openbmc_project.GxpChif";
-constexpr auto inventoryPathPrefix = "/xyz/openbmc_project/inventory/";
 constexpr auto evStorePath = "/xyz/openbmc_project/chif/ev_store";
 
 using FactoryResetObject = sdbusplus::server::object_t<
@@ -65,31 +63,22 @@ class EvStoreObject : public FactoryResetObject
     chif::EvStorage& evStorage;
 };
 
-std::vector<uint8_t> loadPlatDef(sdbusplus::bus_t& bus)
+// Loads the PlatDef from the host flash and installs it with the I2C
+// segment map. The flash does not change while the BMC runs, so this is
+// done once.
+void installPlatDef(chif::SmifService& smif, std::optional<uint16_t> serverId)
 {
-    auto platformId = chif::readPlatformId(bus);
-    if (!platformId)
-    {
-        return {};
-    }
-
-    return chif::extractPlatDef(platformId);
-}
-
-// Returns true once the PlatDef and the segment map are in place.
-bool installPlatDef(sdbusplus::bus_t& bus, chif::SmifService& smif)
-{
-    auto platDef = loadPlatDef(bus);
+    auto platDef = chif::extractPlatDef(serverId);
     if (platDef.empty())
     {
-        return false;
+        lg2::warning("No PlatDef available, I2C proxy and PlatDef queries "
+                     "are disabled");
+        return;
     }
 
-    auto map = chif::buildSegmentBusMap(chif::parseI2cSegments(platDef));
-    bool complete = !map.empty();
-    smif.setSegmentBusMap(std::move(map));
+    smif.setSegmentBusMap(
+        chif::buildSegmentBusMap(chif::parseI2cSegments(platDef)));
     smif.setPlatDef(std::move(platDef));
-    return complete;
 }
 
 int onTerminate(sd_event_source* source, const struct signalfd_siginfo* /*si*/,
@@ -149,22 +138,11 @@ int main()
     chif::ChifDaemon daemon(std::move(*channel));
     daemon.registerHandler(
         std::make_unique<chif::RomService>(smbiosWriter, &mdrBridge));
-    auto smifService = std::make_unique<chif::SmifService>(evStorage, &bus);
-    auto* smif = smifService.get();
-    bool platDefLoaded = installPlatDef(bus, *smif);
-    daemon.registerHandler(std::move(smifService));
+    const auto platform = chif::PlatformInfo::read();
+    auto smif = std::make_unique<chif::SmifService>(evStorage, platform, &bus);
+    installPlatDef(*smif, platform.serverId);
+    daemon.registerHandler(std::move(smif));
     daemon.registerHandler(std::make_unique<chif::HealthService>());
-
-    sdbusplus::bus::match_t inventoryMatch(
-        bus,
-        sdbusplus::bus::match::rules::interfacesAdded() +
-            sdbusplus::bus::match::rules::argNpath(0, inventoryPathPrefix),
-        [&bus, smif, &platDefLoaded](sdbusplus::message_t&) {
-            if (!platDefLoaded)
-            {
-                platDefLoaded = installPlatDef(bus, *smif);
-            }
-        });
 
     sigset_t ss;
     sigemptyset(&ss);

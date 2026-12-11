@@ -58,6 +58,7 @@ chif_core = static_library(
     'src/net_packets.cpp',
     'src/platdef_extract.cpp',
     'src/platdef_query.cpp',
+    'src/platform_info.cpp',
     'src/protocol.cpp',
     'src/rom_service.cpp',
     'src/smbios_writer.cpp',

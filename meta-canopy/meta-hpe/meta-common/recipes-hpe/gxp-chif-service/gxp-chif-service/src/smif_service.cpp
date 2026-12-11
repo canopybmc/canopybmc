@@ -3,6 +3,7 @@
 #include "smif_service.hpp"
 
 #include "ev_storage.hpp"
+#include "platform_info.hpp"
 #include "protocol.hpp"
 #include "wire.hpp"
 
@@ -11,8 +12,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
-#include <ios>
 #include <span>
 #include <string>
 #include <string_view>
@@ -23,71 +22,11 @@
 namespace chif
 {
 
-// ---------------------------------------------------------------------------
-// Platform identity helpers
-// ---------------------------------------------------------------------------
-
-std::string SmifService::readDtString(const char* path)
-{
-    std::ifstream f(path, std::ios::binary);
-    if (!f)
-    {
-        return {};
-    }
-    std::string s;
-    std::getline(f, s, '\0');
-    while (!s.empty() &&
-           (s.back() == '\0' || s.back() == ' ' || s.back() == '\n'))
-    {
-        s.pop_back();
-    }
-    return s;
-}
-
-std::string SmifService::deriveShortProductId(const std::string& model)
-{
-    std::string s = model;
-
-    constexpr std::string_view prefix = "HPE ProLiant ";
-    if (s.starts_with(prefix))
-    {
-        s.erase(0, prefix.size());
-    }
-
-    // " Gen11" becomes "G11", " Gen12" becomes "G12".
-    auto genPos = s.find(" Gen");
-    if (genPos != std::string::npos)
-    {
-        s.replace(genPos, 4, "G");
-    }
-
-    std::erase(s, ' ');
-    return s;
-}
-
-SmifService::SmifService(EvStorage& evStorage, sdbusplus::bus_t* bus,
-                         std::unordered_map<uint8_t, int> segmentBusMap,
-                         std::string netInterface) :
-    evStorage(evStorage), bus(bus), segmentToBus(std::move(segmentBusMap)),
-    netInterface(std::move(netInterface))
-{
-    boardSerial = readDtString("/proc/device-tree/serial-number");
-    if (boardSerial.empty())
-    {
-        boardSerial = "UNKNOWN";
-        lg2::warning("No serial number in device-tree, using fallback");
-    }
-
-    productId = deriveShortProductId(readDtString("/proc/device-tree/model"));
-    if (productId.empty())
-    {
-        productId = "UNKNOWN";
-        lg2::warning("No model in device-tree, using fallback");
-    }
-
-    lg2::info("Platform serial: {SN}, product ID: {PID}", "SN", boardSerial,
-              "PID", productId);
-}
+SmifService::SmifService(EvStorage& evStorage, const PlatformInfo& platform,
+                         sdbusplus::bus_t* bus, std::string netInterface) :
+    evStorage(evStorage), bus(bus), netInterface(std::move(netInterface)),
+    boardSerial(platform.serial), productId(platform.productId())
+{}
 
 void SmifService::setPlatDef(std::vector<uint8_t> table)
 {
