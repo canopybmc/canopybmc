@@ -4,3 +4,9 @@ option(
     value: 'enabled',
     description: 'Build unit tests',
 )
+option(
+    'fuzzing',
+    type: 'feature',
+    value: 'disabled',
+    description: 'Build the libFuzzer harnesses (clang only)',
+)

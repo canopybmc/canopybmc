@@ -41,6 +41,7 @@ jobs:
           - gcc
           - sanitize
           - tidy
+          - fuzz
     steps:
       - name: Install dependencies
         working-directory: /
