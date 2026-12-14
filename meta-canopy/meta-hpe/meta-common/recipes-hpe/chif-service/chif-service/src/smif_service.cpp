@@ -54,7 +54,8 @@ void SmifService::securityStateSet(const Request& req, Writer& writer)
     // The BIOS sends its security state value. Accept and log it.
     wire::ByteReader reader(req.payload);
     const uint32_t state(reader.u32());
-    lg2::info("SMIF 0x0158: BIOS set security state = {STATE}", "STATE", state);
+    lg2::info("SMIF: the BIOS set the security state to {STATE}", "STATE",
+              state);
     writer.u32(0);
 }
 
@@ -78,14 +79,17 @@ void SmifService::fieldAccess(const Request& req, Writer& writer)
     {
         case std::to_underlying(FieldOp::readSN):
             value = boardSerial;
-            lg2::info("SMIF 0x0153: read S/N = '{SN}'", "SN", boardSerial);
+            lg2::info("SMIF: the BIOS read the serial number {SN}", "SN",
+                      boardSerial);
             break;
         case std::to_underlying(FieldOp::readProdId):
             value = productId;
-            lg2::info("SMIF 0x0153: read ProdID = '{PID}'", "PID", productId);
+            lg2::info("SMIF: the BIOS read the product ID {PID}", "PID",
+                      productId);
             break;
         default:
-            lg2::debug("SMIF 0x0153: unsupported field op {OP}", "OP", op);
+            lg2::debug("SMIF: unsupported field access operation {OP}", "OP",
+                       op);
             break;
     }
     value = value.substr(0, fieldBufSize);

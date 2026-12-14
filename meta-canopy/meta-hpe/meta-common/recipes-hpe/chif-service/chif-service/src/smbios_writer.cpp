@@ -190,8 +190,8 @@ bool SmbiosWriter::finalize()
     }
     directoryVersion = version;
 
-    lg2::info("SMBIOS data written: {SIZE} bytes, dir_version={VER}", "SIZE",
-              header.size() + records.size(), "VER", version);
+    lg2::info("SMBIOS data written: {SIZE} bytes, directory version {VER}",
+              "SIZE", header.size() + records.size(), "VER", version);
     return true;
 }
 
