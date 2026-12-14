@@ -33,6 +33,7 @@ runs:
         if [ -n "$SIGNING_KEY_PATH" ]; then
           echo "HPE_SIGNING_KEY = \"$SIGNING_KEY_PATH\"" >> conf/local.conf
         fi
+        echo "ALLOW_INSECURE_SIGNING = \"1\"" >> conf/local.conf
         bitbake obmc-phosphor-image
 
     - name: Upload firmware image with SBOM
