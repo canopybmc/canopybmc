@@ -3,39 +3,40 @@
 #include "mdr_bridge.hpp"
 
 #include <phosphor-logging/lg2.hpp>
-#include <sdbusplus/bus.hpp>
-#include <sdbusplus/exception.hpp>
-#include <xyz/openbmc_project/Smbios/MDR_V2/common.hpp>
+#include <sdbusplus/async.hpp>
+#include <xyz/openbmc_project/Smbios/MDR_V2/client.hpp>
+
+#include <exception>
 
 namespace chif
 {
 
 namespace
 {
-using MDRV2 = sdbusplus::common::xyz::openbmc_project::smbios::MDRV2;
+using MDRV2 = sdbusplus::client::xyz::openbmc_project::smbios::MDRV2<>;
 
 constexpr auto mdrService = "xyz.openbmc_project.Smbios.MDR_V2";
 constexpr auto mdrPath = "/xyz/openbmc_project/Smbios/MDR_V2";
 } // namespace
 
-MdrBridge::MdrBridge(sdbusplus::bus_t& bus) : bus(bus) {}
+void MdrBridge::smbiosUpdated()
+{
+    ctx.spawn(synchronize());
+}
 
-bool MdrBridge::synchronize()
+sdbusplus::async::task<> MdrBridge::synchronize()
 {
     try
     {
-        auto method =
-            bus.new_method_call(mdrService, mdrPath, MDRV2::interface,
-                                MDRV2::method_names::agent_synchronize_data);
-
-        bus.call_noreply(method);
+        co_await MDRV2(ctx)
+            .service(mdrService)
+            .path(mdrPath)
+            .agent_synchronize_data();
         lg2::info("MDR AgentSynchronizeData called successfully");
-        return true;
     }
-    catch (const sdbusplus::exception_t& e)
+    catch (const std::exception& e)
     {
         lg2::error("MDR AgentSynchronizeData failed: {ERR}", "ERR", e.what());
-        return false;
     }
 }
 

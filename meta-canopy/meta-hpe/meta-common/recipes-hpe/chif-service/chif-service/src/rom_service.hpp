@@ -43,9 +43,10 @@ class RomService : public ServiceHandler
   public:
     /** @brief Constructs the ROM service.
      *
-     *  @param[in] mdrBridge - May be nullptr, for testing without D-Bus.
+     *  @param[in] writer - Collects the records and writes the SMBIOS file.
+     *  @param[in] consumer - Notified after each SMBIOS file is written.
      */
-    RomService(SmbiosWriter& writer, MdrBridge* mdrBridge);
+    RomService(SmbiosWriter& writer, SmbiosConsumer& consumer);
 
     HandlerResult handle(const Request& req, std::span<uint8_t> reply) override;
 
@@ -63,7 +64,7 @@ class RomService : public ServiceHandler
     void handleEnd();
 
     SmbiosWriter& writer;
-    MdrBridge* mdrBridge;
+    SmbiosConsumer& consumer;
 };
 
 } // namespace chif

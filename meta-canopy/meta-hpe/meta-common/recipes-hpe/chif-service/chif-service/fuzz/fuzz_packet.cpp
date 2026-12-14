@@ -10,6 +10,8 @@
 #include "chif_daemon.hpp"
 #include "ev_storage.hpp"
 #include "health_service.hpp"
+#include "mdr_bridge.hpp"
+#include "net_config.hpp"
 #include "platform_info.hpp"
 #include "rom_service.hpp"
 #include "smbios_writer.hpp"
@@ -28,6 +30,13 @@
 
 namespace
 {
+
+/** @brief Drops the SMBIOS update notifications. */
+class NullConsumer : public chif::SmbiosConsumer
+{
+  public:
+    void smbiosUpdated() override {}
+};
 
 /** @brief A channel without a host. The harness calls process() directly. */
 class NullChannel : public chif::Channel
@@ -57,16 +66,20 @@ struct Harness
         std::filesystem::create_directories(dir);
         (void)evs.load();
         daemon.registerHandler(
-            std::make_unique<chif::RomService>(smbios, nullptr));
+            std::make_unique<chif::RomService>(smbios, consumer));
         daemon.registerHandler(std::make_unique<chif::SmifService>(
-            evs, chif::PlatformInfo{
-                     .serverId = 0x249, .serial = "FUZZ", .model = "FUZZ"}));
+            evs,
+            chif::PlatformInfo{
+                .serverId = 0x249, .serial = "FUZZ", .model = "FUZZ"},
+            network));
         daemon.registerHandler(std::make_unique<chif::HealthService>());
     }
 
     std::filesystem::path dir;
     chif::EvStorage evs;
     chif::SmbiosWriter smbios;
+    NullConsumer consumer;
+    chif::StaticNetwork network;
     chif::ChifDaemon daemon;
 };
 

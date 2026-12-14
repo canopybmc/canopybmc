@@ -2,14 +2,14 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
+#include "dbus.hpp"
 #include "ev_storage.hpp"
 
-#include <sdbusplus/bus.hpp>
+#include <sdbusplus/async.hpp>
 #include <xyz/openbmc_project/BIOSConfig/Manager/common.hpp>
 
 #include <cstdint>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -19,10 +19,19 @@ namespace chif
 
 inline constexpr std::string_view bootOptionEvPrefix = "CQSBOOT";
 
+/** @brief Publishes the UEFI boot options of the host as BIOS attributes.
+ *
+ *  The boot options are the CQSBOOT#### EVs. They become string attributes
+ *  in the BaseBIOSTable of the BIOS configuration manager. This service is
+ *  the BIOS-side provider of the table and owns all of it.
+ */
 class BiosConfigService
 {
   public:
-    BiosConfigService(sdbusplus::bus_t& bus, EvStorage& evStorage);
+    BiosConfigService(sdbusplus::async::context& ctx, EvStorage& evStorage);
+
+    /** @brief Publishes the table once the manager is available. */
+    sdbusplus::async::task<> run();
 
     /** @brief Extracts the display name from a CQSBOOT#### EV payload.
      *
@@ -52,24 +61,21 @@ class BiosConfigService
     using BaseBiosTable = decltype(Manager::properties_t::base_bios_table);
     using BiosAttribute = BaseBiosTable::mapped_type;
 
-    /** @brief Rebuilds the boot-option attributes from the EV store and
-     *         merges them into the BaseBIOSTable of the manager.
+    /** @brief Builds the boot-option attributes from the EV store. */
+    BaseBiosTable buildTable() const;
+
+    /** @brief Builds the table and sets it on the manager.
+     *
+     *  @return false if the manager is not available or the call failed.
      */
-    void publish();
+    sdbusplus::async::task<bool> publish();
+    sdbusplus::async::task<> publishSoon();
 
     static BiosAttribute makeStringAttribute(const std::string& value);
 
-    BaseBiosTable getBaseTable();
-    bool setBaseTable(const BaseBiosTable& table);
-
-    sdbusplus::bus_t& bus;
+    sdbusplus::async::context& ctx;
     EvStorage& evStorage;
-    /** @brief Attribute keys published last time.
-     *
-     *  Lets publish() refresh only its own entries without disturbing
-     *  attributes owned by other providers.
-     */
-    std::set<std::string> managedKeys;
+    dbus::Debouncer publisher;
 };
 
 } // namespace chif

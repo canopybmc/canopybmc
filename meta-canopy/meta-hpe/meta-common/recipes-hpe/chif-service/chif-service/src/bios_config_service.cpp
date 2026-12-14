@@ -2,14 +2,17 @@
 // Copyright (C) 2026 9elements GmbH
 #include "bios_config_service.hpp"
 
+#include "dbus.hpp"
 #include "ev_storage.hpp"
-#include "utils.hpp"
 
 #include <phosphor-logging/lg2.hpp>
-#include <sdbusplus/bus.hpp>
+#include <sdbusplus/async.hpp>
+#include <xyz/openbmc_project/BIOSConfig/Manager/client.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <optional>
 #include <span>
 #include <string>
@@ -21,7 +24,12 @@ namespace chif
 
 namespace
 {
-constexpr auto biosConfigService = "xyz.openbmc_project.BIOSConfigManager";
+using ManagerClient =
+    sdbusplus::client::xyz::openbmc_project::bios_config::Manager<>;
+
+constexpr std::chrono::milliseconds publishDelay{200};
+constexpr std::chrono::seconds retryDelay{5};
+constexpr int maxPublishAttempts = 24;
 
 uint16_t readLe16(std::span<const uint8_t> data, size_t offset)
 {
@@ -31,9 +39,10 @@ uint16_t readLe16(std::span<const uint8_t> data, size_t offset)
 
 } // namespace
 
-BiosConfigService::BiosConfigService(sdbusplus::bus_t& bus,
+BiosConfigService::BiosConfigService(sdbusplus::async::context& ctx,
                                      EvStorage& evStorage) :
-    bus(bus), evStorage(evStorage)
+    ctx(ctx), evStorage(evStorage),
+    publisher(ctx, publishDelay, [this] { return publishSoon(); })
 {
     // Refresh whenever a boot-option EV changes (or on a bulk clear). Other
     // EV writes (e.g. CQHBOOTORDER from BootService) are ignored to avoid
@@ -41,11 +50,29 @@ BiosConfigService::BiosConfigService(sdbusplus::bus_t& bus,
     evStorage.addChangeCallback([this](std::string_view name) {
         if (name.empty() || name.starts_with(bootOptionEvPrefix))
         {
-            publish();
+            publisher.trigger();
         }
     });
+}
 
-    publish();
+sdbusplus::async::task<> BiosConfigService::run()
+{
+    // The manager may start after this service.
+    for (int attempt = 0; attempt < maxPublishAttempts; ++attempt)
+    {
+        if (co_await publish())
+        {
+            co_return;
+        }
+        co_await sdbusplus::async::sleep_for(ctx, retryDelay);
+    }
+    lg2::error("BIOS config: giving up, the boot options are published on "
+               "the next change");
+}
+
+sdbusplus::async::task<> BiosConfigService::publishSoon()
+{
+    co_await publish();
 }
 
 std::optional<std::string> BiosConfigService::parseBootOptionName(
@@ -116,19 +143,14 @@ BiosConfigService::BiosAttribute BiosConfigService::makeStringAttribute(
     };
 }
 
-void BiosConfigService::publish()
+BiosConfigService::BaseBiosTable BiosConfigService::buildTable() const
 {
-    lg2::debug("BIOS config: rebuilding boot options from {COUNT} EV(s)",
-               "COUNT", evStorage.count());
-
-    BaseBiosTable ours;
+    BaseBiosTable table;
     for (const auto& entry : evStorage.entries())
     {
         auto id = bootOptionId(entry.name);
         if (!id)
         {
-            lg2::debug("BIOS config: skipping non-boot EV {EV}", "EV",
-                       entry.name);
             continue;
         }
 
@@ -142,53 +164,42 @@ void BiosConfigService::publish()
 
         lg2::debug("BIOS config: Boot{ID} = '{NAME}' ({BYTES} bytes)", "ID",
                    *id, "NAME", *name, "BYTES", entry.data.size());
-        ours.emplace("Boot" + *id, makeStringAttribute(*name));
+        table.emplace("Boot" + *id, makeStringAttribute(*name));
     }
-
-    BaseBiosTable table = getBaseTable();
-    for (const auto& key : managedKeys)
-    {
-        table.erase(key);
-    }
-    managedKeys.clear();
-    for (auto& [key, value] : ours)
-    {
-        managedKeys.insert(key);
-        table[key] = std::move(value);
-    }
-
-    if (!setBaseTable(table))
-    {
-        return;
-    }
-
-    lg2::info("BIOS config: published {COUNT} boot option(s)", "COUNT",
-              managedKeys.size());
+    return table;
 }
 
-BiosConfigService::BaseBiosTable BiosConfigService::getBaseTable()
+sdbusplus::async::task<bool> BiosConfigService::publish()
 {
-    auto value = getProperty<BaseBiosTable>(
-        bus, biosConfigService, Manager::instance_path, Manager::interface,
-        Manager::property_names::base_bios_table);
-    if (!value)
-    {
-        lg2::warning("BIOS config: cannot read BaseBIOSTable, starting empty");
-        return {};
-    }
-    return *value;
-}
+    auto table = buildTable();
+    lg2::debug("BIOS config: publishing {COUNT} boot options from {EVS} EVs",
+               "COUNT", table.size(), "EVS", evStorage.count());
 
-bool BiosConfigService::setBaseTable(const BaseBiosTable& table)
-{
-    if (!setProperty(bus, biosConfigService, Manager::instance_path,
-                     Manager::interface,
-                     Manager::property_names::base_bios_table, table))
+    auto service = co_await dbus::findService(ctx, Manager::instance_path,
+                                              Manager::interface);
+    if (!service)
     {
-        lg2::error("BIOS config: failed to set BaseBIOSTable");
-        return false;
+        lg2::warning("BIOS config: no BIOS configuration manager on D-Bus");
+        co_return false;
     }
-    return true;
+
+    const auto count = table.size();
+    try
+    {
+        co_await ManagerClient(ctx)
+            .service(*service)
+            .path(Manager::instance_path)
+            .base_bios_table(std::move(table));
+    }
+    catch (const std::exception& e)
+    {
+        lg2::error("BIOS config: failed to set BaseBIOSTable: {ERR}", "ERR",
+                   e.what());
+        co_return false;
+    }
+
+    lg2::info("BIOS config: published {COUNT} boot option(s)", "COUNT", count);
+    co_return true;
 }
 
 } // namespace chif

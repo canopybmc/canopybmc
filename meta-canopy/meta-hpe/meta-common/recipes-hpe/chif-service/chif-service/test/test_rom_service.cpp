@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 9elements GmbH
 
+#include "mdr_bridge.hpp"
 #include "protocol.hpp"
 #include "rom_service.hpp"
 #include "smbios_writer.hpp"
@@ -22,6 +23,18 @@
 
 using namespace chif;
 
+/** @brief Counts the SMBIOS update notifications. */
+class CountingConsumer : public SmbiosConsumer
+{
+  public:
+    void smbiosUpdated() override
+    {
+        updates++;
+    }
+
+    int updates = 0;
+};
+
 class RomServiceTest : public ::testing::Test
 {
   protected:
@@ -30,8 +43,7 @@ class RomServiceTest : public ::testing::Test
         testDir = std::filesystem::temp_directory_path() / "chif_test_rom";
         std::filesystem::create_directories(testDir);
         writer = std::make_unique<SmbiosWriter>(testDir);
-        // nullptr MdrBridge, as tests run without D-Bus.
-        service = std::make_unique<RomService>(*writer, nullptr);
+        service = std::make_unique<RomService>(*writer, consumer);
     }
 
     void TearDown() override
@@ -68,6 +80,7 @@ class RomServiceTest : public ::testing::Test
     }
 
     std::filesystem::path testDir;
+    CountingConsumer consumer;
     std::unique_ptr<SmbiosWriter> writer;
     std::unique_ptr<RomService> service;
     std::array<uint8_t, maxPacketSize> respBuf{};
@@ -159,8 +172,9 @@ TEST_F(RomServiceTest, EndCommandFinalizesFile)
     EXPECT_EQ(rspHdr.command, romCmdEnd); // no response bit for ROM
     EXPECT_EQ(rspHdr.sequence, 3);
 
-    // Verify the smbios2 file was created
+    // Verify the smbios2 file was created and smbios-mdr is told
     EXPECT_TRUE(std::filesystem::exists(writer->outputPath()));
+    EXPECT_EQ(consumer.updates, 1);
 }
 
 TEST_F(RomServiceTest, FullSequence)
@@ -244,6 +258,14 @@ TEST_F(RomServiceTest, MultiCommand)
     ASSERT_EQ(static_cast<size_t>(n), Header::wireSize);
 
     EXPECT_TRUE(std::filesystem::exists(writer->outputPath()));
+}
+
+TEST_F(RomServiceTest, EndWithoutRecordsDoesNotNotify)
+{
+    handle(makeRequest(romCmdBegin));
+    EXPECT_EQ(handle(makeRequest(romCmdEnd)),
+              static_cast<int>(Header::wireSize));
+    EXPECT_EQ(consumer.updates, 0);
 }
 
 TEST_F(RomServiceTest, UnknownCommandDropped)
