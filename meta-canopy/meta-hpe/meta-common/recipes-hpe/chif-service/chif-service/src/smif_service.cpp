@@ -3,12 +3,12 @@
 #include "smif_service.hpp"
 
 #include "ev_storage.hpp"
+#include "net_config.hpp"
 #include "platform_info.hpp"
 #include "protocol.hpp"
 #include "wire.hpp"
 
 #include <phosphor-logging/lg2.hpp>
-#include <sdbusplus/bus.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -23,9 +23,9 @@ namespace chif
 {
 
 SmifService::SmifService(EvStorage& evStorage, const PlatformInfo& platform,
-                         sdbusplus::bus_t* bus, std::string netInterface) :
-    evStorage(evStorage), bus(bus), netInterface(std::move(netInterface)),
-    boardSerial(platform.serial), productId(platform.productId())
+                         const NetworkProvider& network) :
+    evStorage(evStorage), network(network), boardSerial(platform.serial),
+    productId(platform.productId())
 {}
 
 void SmifService::setPlatDef(std::vector<uint8_t> table)

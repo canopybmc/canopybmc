@@ -3,20 +3,24 @@
 #include "boot_service.hpp"
 
 #include "bios_config_service.hpp"
+#include "dbus.hpp"
 #include "ev_storage.hpp"
-#include "utils.hpp"
 
 #include <phosphor-logging/lg2.hpp>
-#include <sdbusplus/bus.hpp>
-#include <sdbusplus/message.hpp>
-#include <xyz/openbmc_project/Object/Enable/common.hpp>
+#include <sdbusplus/async.hpp>
+#include <xyz/openbmc_project/Control/Boot/Mode/client.hpp>
+#include <xyz/openbmc_project/Control/Boot/Source/client.hpp>
+#include <xyz/openbmc_project/Object/Enable/client.hpp>
 
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -27,38 +31,107 @@ namespace chif
 namespace
 {
 namespace rules = sdbusplus::bus::match::rules;
+namespace boot = sdbusplus::client::xyz::openbmc_project::control::boot;
+using SourceClient = boot::Source<>;
+using ModeClient = boot::Mode<>;
+using EnableClient = sdbusplus::client::xyz::openbmc_project::object::Enable<>;
 
-using Enable = sdbusplus::common::xyz::openbmc_project::object::Enable;
-
-constexpr auto settingsService = "xyz.openbmc_project.Settings";
 constexpr auto bootPath = "/xyz/openbmc_project/control/host0/boot";
 constexpr auto oneTimeBootPath =
     "/xyz/openbmc_project/control/host0/boot/one_time";
 
+/** @brief Delay before the settings are applied.
+ *
+ *  A Redfish PATCH of the boot override changes up to three properties,
+ *  each with its own signal. The delay applies them together.
+ */
+constexpr std::chrono::milliseconds syncDelay{200};
+
+/** @brief Sets a flag for the lifetime of the guard. */
+class [[nodiscard]] FlagGuard
+{
+  public:
+    explicit FlagGuard(bool& flag) : flag(flag)
+    {
+        flag = true;
+    }
+    FlagGuard(const FlagGuard&) = delete;
+    FlagGuard& operator=(const FlagGuard&) = delete;
+    FlagGuard(FlagGuard&&) = delete;
+    FlagGuard& operator=(FlagGuard&&) = delete;
+    ~FlagGuard()
+    {
+        flag = false;
+    }
+
+  private:
+    bool& flag;
+};
+
 } // namespace
 
-BootService::BootService(sdbusplus::bus_t& bus, EvStorage& evStorage) :
-    bus(bus), evStorage(evStorage)
+BootService::BootService(sdbusplus::async::context& ctx, EvStorage& evStorage) :
+    ctx(ctx), evStorage(evStorage),
+    syncer(ctx, syncDelay, [this] { return sync(); })
 {
-    using Source = BootService::Source;
-    using Mode = BootService::Mode;
-
-    matches.emplace_back(bus,
-                         rules::propertiesChanged(bootPath, Source::interface),
-                         [this](sdbusplus::message_t&) { syncEffective(); });
-    matches.emplace_back(bus,
-                         rules::propertiesChanged(bootPath, Mode::interface),
-                         [this](sdbusplus::message_t&) { syncEffective(); });
-    matches.emplace_back(
-        bus, rules::propertiesChanged(oneTimeBootPath, Enable::interface),
-        [this](sdbusplus::message_t&) { syncEffective(); });
-
-    // The host deletes CQTBOOTNEXT once it consumes the one-time boot
+    // The host deletes CQTBOOTNEXT once it consumes the one-time boot.
     evStorage.addChangeCallback([this](std::string_view name) {
         onEvChanged(name);
     });
+}
 
-    syncEffective();
+sdbusplus::async::task<> BootService::run()
+{
+    // PropertiesChanged of the boot source, mode and one-time Enable
+    sdbusplus::async::match changes(
+        ctx, rules::type::signal() + rules::path_namespace(bootPath) +
+                 rules::member("PropertiesChanged"));
+
+    co_await sync();
+    while (!ctx.stop_requested())
+    {
+        co_await changes.next();
+        syncer.trigger();
+    }
+}
+
+sdbusplus::async::task<std::optional<std::string>>
+    BootService::settingsService()
+{
+    if (!settingsServiceName)
+    {
+        settingsServiceName =
+            co_await dbus::findService(ctx, bootPath, Source::interface);
+    }
+    co_return settingsServiceName;
+}
+
+sdbusplus::async::task<BootService::Settings> BootService::readSettings(
+    const std::string& service)
+{
+    Settings s;
+    try
+    {
+        s.source = co_await SourceClient(ctx)
+                       .service(service)
+                       .path(bootPath)
+                       .boot_source();
+        s.mode = co_await ModeClient(ctx)
+                     .service(service)
+                     .path(bootPath)
+                     .boot_mode();
+        s.oneTime = co_await EnableClient(ctx)
+                        .service(service)
+                        .path(oneTimeBootPath)
+                        .enabled();
+    }
+    catch (const std::exception& e)
+    {
+        lg2::error("Failed to read the boot settings: {ERR}", "ERR", e.what());
+        // Forget the service, it may have restarted under another name.
+        settingsServiceName.reset();
+    }
+    co_return s;
 }
 
 std::optional<uint16_t> BootService::optionNumber(std::string_view evName)
@@ -158,7 +231,8 @@ std::vector<uint8_t> BootService::encodeOption(uint16_t option)
             static_cast<uint8_t>(option >> 8)};
 }
 
-std::optional<uint16_t> BootService::resolveTarget(Sources source, Modes mode)
+std::optional<uint16_t> BootService::resolveTarget(Sources source,
+                                                   Modes mode) const
 {
     auto keywords = targetKeywords(source, mode);
     if (keywords.empty())
@@ -195,6 +269,7 @@ std::optional<uint16_t> BootService::resolveTarget(Sources source, Modes mode)
 
 bool BootService::applyOneTime(uint16_t option)
 {
+    FlagGuard guard(applyingOverride);
     if (!evStorage.set(bootNextEvName, encodeOption(option)))
     {
         lg2::error("One-time boot: failed to persist {EV}", "EV",
@@ -217,6 +292,7 @@ bool BootService::applyPersistent(uint16_t option)
     }
 
     auto payload = reorderBootOrder(entry->data, option);
+    FlagGuard guard(applyingOverride);
     if (!evStorage.set(bootOrderEvName, payload))
     {
         lg2::error("Persistent boot: Failed to persist {EV}", "EV",
@@ -230,19 +306,18 @@ bool BootService::applyPersistent(uint16_t option)
 
 void BootService::clearOneTime()
 {
-    if (evStorage.find(bootNextEvName) != nullptr)
+    if (evStorage.find(bootNextEvName) == nullptr)
     {
-        applyingOverride = true;
-        bool ok = evStorage.remove(bootNextEvName).has_value();
-        applyingOverride = false;
-        if (ok)
-        {
-            lg2::info("One-time boot override cleared");
-        }
-        else
-        {
-            lg2::error("Failed to clear {EV}", "EV", bootNextEvName);
-        }
+        return;
+    }
+    FlagGuard guard(applyingOverride);
+    if (evStorage.remove(bootNextEvName))
+    {
+        lg2::info("One-time boot override cleared");
+    }
+    else
+    {
+        lg2::error("Failed to clear {EV}", "EV", bootNextEvName);
     }
 }
 
@@ -260,46 +335,65 @@ void BootService::onEvChanged(std::string_view name)
     {
         return; // not consumed yet
     }
-    if (!getOneTimeEnabled())
+    ctx.spawn(clearConsumedOverride());
+}
+
+sdbusplus::async::task<> BootService::clearConsumedOverride()
+{
+    auto service = co_await settingsService();
+    if (!service)
     {
-        return; // no active one-time override to reconcile
+        co_return;
+    }
+    if (!(co_await readSettings(*service)).oneTime)
+    {
+        co_return; // no active one-time override to reconcile
     }
 
     lg2::info("One-time boot consumed by host! Clearing override in settings");
-    clearOverrideSettings();
+    try
+    {
+        co_await ModeClient(ctx).service(*service).path(bootPath).boot_mode(
+            Modes::Regular);
+        co_await SourceClient(ctx).service(*service).path(bootPath).boot_source(
+            Sources::Default);
+        co_await EnableClient(ctx)
+            .service(*service)
+            .path(oneTimeBootPath)
+            .enabled(false);
+    }
+    catch (const std::exception& e)
+    {
+        lg2::error("Failed to clear the boot override: {ERR}", "ERR", e.what());
+    }
 }
 
-void BootService::clearOverrideSettings()
+sdbusplus::async::task<> BootService::sync()
 {
-    setProperty<Modes>(bus, settingsService, bootPath, Mode::interface,
-                       Mode::property_names::boot_mode, Modes::Regular);
-    setProperty<Sources>(bus, settingsService, bootPath, Source::interface,
-                         Source::property_names::boot_source, Sources::Default);
-    setProperty<bool>(bus, settingsService, oneTimeBootPath, Enable::interface,
-                      Enable::property_names::enabled, false);
-}
-
-void BootService::syncEffective()
-{
-    const bool oneTime = getOneTimeEnabled();
-    const Sources source = getBootSource(bootPath);
-    const Modes mode = getBootMode(bootPath);
+    auto service = co_await settingsService();
+    if (!service)
+    {
+        lg2::warning("Boot settings not found on D-Bus");
+        co_return;
+    }
+    const auto settings = co_await readSettings(*service);
 
     lg2::info("Boot settings sync: source {SRC}, mode {MODE}, one-time {ONE}",
-              "ONE", oneTime, "SRC", Source::convertSourcesToString(source),
-              "MODE", Mode::convertModesToString(mode));
+              "ONE", settings.oneTime, "SRC",
+              Source::convertSourcesToString(settings.source), "MODE",
+              Mode::convertModesToString(settings.mode));
 
-    auto option = resolveTarget(source, mode);
+    auto option = resolveTarget(settings.source, settings.mode);
     if (!option)
     {
-        // drop any pending one-time selection. The persistent order
-        // is left untouched (we cannot reconstruct the ROM's
-        // original order, and it re-publishes it every boot anyway).
+        // Drop any pending one-time selection. The persistent order is
+        // left untouched: the original order cannot be reconstructed, and
+        // the ROM publishes it again on every boot anyway.
         clearOneTime();
-        return;
+        co_return;
     }
 
-    if (oneTime)
+    if (settings.oneTime)
     {
         applyOneTime(*option);
     }
@@ -309,44 +403,6 @@ void BootService::syncEffective()
         clearOneTime();
         applyPersistent(*option);
     }
-}
-
-BootService::Sources BootService::getBootSource(const std::string& path)
-{
-    auto value = getProperty<Sources>(bus, settingsService, path.c_str(),
-                                      Source::interface,
-                                      Source::property_names::boot_source);
-    if (!value)
-    {
-        lg2::error("Failed to read BootSource at {PATH}", "PATH", path);
-        return Sources::Default;
-    }
-    return *value;
-}
-
-BootService::Modes BootService::getBootMode(const std::string& path)
-{
-    auto value =
-        getProperty<Modes>(bus, settingsService, path.c_str(), Mode::interface,
-                           Mode::property_names::boot_mode);
-    if (!value)
-    {
-        lg2::error("Failed to read BootMode at {PATH}", "PATH", path);
-        return Modes::Regular;
-    }
-    return *value;
-}
-
-bool BootService::getOneTimeEnabled()
-{
-    auto value =
-        getProperty<bool>(bus, settingsService, oneTimeBootPath,
-                          Enable::interface, Enable::property_names::enabled);
-    if (!value)
-    {
-        lg2::error("Failed to read one-time Enabled");
-    }
-    return value.value_or(false);
 }
 
 } // namespace chif

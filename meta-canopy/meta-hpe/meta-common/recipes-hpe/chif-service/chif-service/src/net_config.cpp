@@ -2,24 +2,22 @@
 // Copyright (C) 2026 9elements GmbH
 #include "net_config.hpp"
 
+#include "dbus.hpp"
 #include "utils.hpp"
 
 #include <phosphor-logging/lg2.hpp>
-#include <sdbusplus/bus.hpp>
-#include <xyz/openbmc_project/Network/EthernetInterface/common.hpp>
-#include <xyz/openbmc_project/Network/IP/common.hpp>
-#include <xyz/openbmc_project/Network/MACAddress/common.hpp>
-#include <xyz/openbmc_project/Network/SystemConfiguration/common.hpp>
-#include <xyz/openbmc_project/ObjectMapper/common.hpp>
+#include <sdbusplus/async.hpp>
+#include <xyz/openbmc_project/Network/EthernetInterface/client.hpp>
+#include <xyz/openbmc_project/Network/IP/client.hpp>
+#include <xyz/openbmc_project/Network/MACAddress/client.hpp>
+#include <xyz/openbmc_project/Network/SystemConfiguration/client.hpp>
+#include <xyz/openbmc_project/ObjectMapper/client.hpp>
 
-#include <cstdint>
+#include <chrono>
 #include <exception>
 #include <format>
-#include <map>
-#include <optional>
 #include <string>
-#include <string_view>
-#include <variant>
+#include <utility>
 #include <vector>
 
 namespace chif
@@ -28,16 +26,21 @@ namespace chif
 namespace
 {
 
-namespace network = sdbusplus::common::xyz::openbmc_project::network;
-using EthernetInterface = network::EthernetInterface;
-using MACAddress = network::MACAddress;
-using IP = network::IP;
-using SystemConfiguration = network::SystemConfiguration;
-using ObjectMapper = sdbusplus::common::xyz::openbmc_project::ObjectMapper;
+namespace network = sdbusplus::client::xyz::openbmc_project::network;
+using EthernetInterface = network::EthernetInterface<>;
+using MACAddress = network::MACAddress<>;
+using IP = network::IP<>;
+using SystemConfiguration = network::SystemConfiguration<>;
+using ObjectMapper = sdbusplus::client::xyz::openbmc_project::ObjectMapper<>;
+using DHCPConf = EthernetInterface::DHCPConf;
 
-constexpr auto networkService = "xyz.openbmc_project.Network";
 constexpr auto networkRoot = "/xyz/openbmc_project/network";
 constexpr auto sysConfigPath = "/xyz/openbmc_project/network/config";
+
+/** @brief Delay that coalesces the signals of one network change into one
+ *         refresh.
+ */
+constexpr std::chrono::milliseconds refreshDelay{500};
 
 AddrOrigin mapOrigin(IP::AddressOrigin o)
 {
@@ -54,207 +57,171 @@ AddrOrigin mapOrigin(IP::AddressOrigin o)
     }
 }
 
-std::vector<std::string> getIpPaths(sdbusplus::bus_t& bus,
-                                    const std::string& ifacePath)
+void addAddress(NetworkConfig& cfg, const IpProperties& ip)
 {
-    try
+    const auto origin = mapOrigin(ip.origin);
+    if (ip.type == IP::Protocol::IPv4)
     {
-        auto m = bus.new_method_call(
-            ObjectMapper::default_service, ObjectMapper::instance_path,
-            ObjectMapper::interface,
-            ObjectMapper::method_names::get_sub_tree_paths);
-        m.append(ifacePath, 0, std::vector<std::string>{IP::interface});
-        auto reply = bus.call(m);
-        std::vector<std::string> paths;
-        reply.read(paths);
-        return paths;
+        auto v4 = parseV4(ip.address);
+        // Prefer the first routable (non-link-local) address.
+        if (v4 && (!cfg.haveV4 || origin != AddrOrigin::linkLocal))
+        {
+            cfg.haveV4 = true;
+            cfg.v4addr = *v4;
+            cfg.v4mask = prefixToMask4(ip.prefix_length);
+            cfg.v4Dhcp = (origin == AddrOrigin::dhcp);
+        }
     }
-    catch (const std::exception&)
+    else if (ip.type == IP::Protocol::IPv6)
     {
-        return {};
-    }
-}
-
-void collectIpAddresses(sdbusplus::bus_t& bus, const std::string& ifacePath,
-                        NetworkConfig& cfg)
-{
-    using IpVariant = std::variant<std::string, uint8_t, bool, uint32_t>;
-
-    for (const auto& path : getIpPaths(bus, ifacePath))
-    {
-        std::map<std::string, IpVariant> props;
-        try
+        if (auto v6 = parseV6(ip.address))
         {
-            auto m = bus.new_method_call(networkService, path.c_str(),
-                                         propertiesInterface, "GetAll");
-            m.append(IP::interface);
-            bus.call(m).read(props);
-        }
-        catch (const std::exception&)
-        {
-            continue;
-        }
-
-        auto getStr = [&](const char* key) -> std::string {
-            auto it = props.find(key);
-            if (it == props.end())
-            {
-                return {};
-            }
-            const auto* s = std::get_if<std::string>(&it->second);
-            return s ? *s : std::string{};
-        };
-
-        std::string addrStr = getStr(IP::property_names::address);
-        uint8_t prefix = 0;
-        if (auto it = props.find(IP::property_names::prefix_length);
-            it != props.end() && std::holds_alternative<uint8_t>(it->second))
-        {
-            prefix = std::get<uint8_t>(it->second);
-        }
-
-        IP::Protocol proto{};
-        AddrOrigin origin = AddrOrigin::stat;
-        try
-        {
-            proto =
-                IP::convertProtocolFromString(getStr(IP::property_names::type));
-            origin = mapOrigin(IP::convertAddressOriginFromString(
-                getStr(IP::property_names::origin)));
-        }
-        catch (const std::exception&)
-        {
-            continue;
-        }
-
-        if (proto == IP::Protocol::IPv4)
-        {
-            if (auto v4 = parseV4(addrStr))
-            {
-                // Prefer the first routable (non-link-local) address.
-                if (!cfg.haveV4 || origin != AddrOrigin::linkLocal)
-                {
-                    cfg.haveV4 = true;
-                    cfg.v4addr = *v4;
-                    cfg.v4mask = prefixToMask4(prefix);
-                    cfg.v4Dhcp = (origin == AddrOrigin::dhcp);
-                }
-            }
-        }
-        else if (proto == IP::Protocol::IPv6)
-        {
-            if (auto v6 = parseV6(addrStr))
-            {
-                cfg.v6addrs.push_back({*v6, prefix, origin});
-            }
+            cfg.v6addrs.push_back({*v6, ip.prefix_length, origin});
         }
     }
 }
 
 } // namespace
 
-NetworkConfig queryNetworkConfig(sdbusplus::bus_t& bus,
-                                 std::string_view interface)
+NetworkConfig makeNetworkConfig(
+    const EthernetProperties& eth, const std::string& mac,
+    const std::string& hostName, const std::vector<IpProperties>& ips)
 {
     NetworkConfig cfg;
-    const std::string ifacePath = std::format("{}/{}", networkRoot, interface);
-
-    auto dhcp = getProperty<std::string>(
-        bus, networkService, ifacePath.c_str(), EthernetInterface::interface,
-        EthernetInterface::property_names::dhcp_enabled);
-    if (!dhcp)
-    {
-        lg2::warning("Network interface {IF} not found on D-Bus", "IF",
-                     interface);
-        return cfg;
-    }
     cfg.present = true;
 
-    using DHCPConf = EthernetInterface::DHCPConf;
-    auto conf = EthernetInterface::convertStringToDHCPConf(*dhcp).value_or(
-        DHCPConf::none);
+    const auto conf = eth.dhcp_enabled;
     cfg.v4Dhcp = conf == DHCPConf::both || conf == DHCPConf::v4 ||
                  conf == DHCPConf::v4v6stateless;
     cfg.v6Dhcp = conf == DHCPConf::both || conf == DHCPConf::v6;
+    cfg.v6AcceptRa = eth.i_pv6_accept_ra;
 
-    if (auto ra = getProperty<bool>(
-            bus, networkService, ifacePath.c_str(),
-            EthernetInterface::interface,
-            EthernetInterface::property_names::i_pv6_accept_ra))
+    if (auto parsed = parseMac(mac))
     {
-        cfg.v6AcceptRa = *ra;
+        cfg.mac = *parsed;
+    }
+    cfg.hostName = hostName;
+    if (!eth.domain_name.empty())
+    {
+        cfg.domainName = eth.domain_name.front();
     }
 
-    if (auto mac = getProperty<std::string>(
-            bus, networkService, ifacePath.c_str(), MACAddress::interface,
-            MACAddress::property_names::mac_address))
+    if (auto v4 = parseV4(eth.default_gateway))
     {
-        if (auto parsed = parseMac(*mac))
+        cfg.v4gateway = *v4;
+    }
+    if (auto v6 = parseV6(eth.default_gateway6))
+    {
+        cfg.v6gateway = *v6;
+        cfg.haveV6Gateway = true;
+    }
+
+    for (const auto& s : eth.nameservers)
+    {
+        if (auto v4 = parseV4(s))
         {
-            cfg.mac = *parsed;
+            cfg.v4dns.push_back(*v4);
+        }
+        else if (auto v6 = parseV6(s))
+        {
+            cfg.v6dns.push_back(*v6);
         }
     }
 
-    if (auto host = getProperty<std::string>(
-            bus, networkService, sysConfigPath, SystemConfiguration::interface,
-            SystemConfiguration::property_names::host_name))
+    for (const auto& ip : ips)
     {
-        cfg.hostName = *host;
+        addAddress(cfg, ip);
     }
-
-    if (auto domains = getProperty<std::vector<std::string>>(
-            bus, networkService, ifacePath.c_str(),
-            EthernetInterface::interface,
-            EthernetInterface::property_names::domain_name);
-        domains && !domains->empty())
-    {
-        cfg.domainName = domains->front();
-    }
-
-    if (auto gw = getProperty<std::string>(
-            bus, networkService, ifacePath.c_str(),
-            EthernetInterface::interface,
-            EthernetInterface::property_names::default_gateway))
-    {
-        if (auto v4 = parseV4(*gw))
-        {
-            cfg.v4gateway = *v4;
-        }
-    }
-
-    if (auto gw6 = getProperty<std::string>(
-            bus, networkService, ifacePath.c_str(),
-            EthernetInterface::interface,
-            EthernetInterface::property_names::default_gateway6))
-    {
-        if (auto v6 = parseV6(*gw6))
-        {
-            cfg.v6gateway = *v6;
-            cfg.haveV6Gateway = true;
-        }
-    }
-
-    if (auto ns = getProperty<std::vector<std::string>>(
-            bus, networkService, ifacePath.c_str(),
-            EthernetInterface::interface,
-            EthernetInterface::property_names::nameservers))
-    {
-        for (const auto& s : *ns)
-        {
-            if (auto v4 = parseV4(s))
-            {
-                cfg.v4dns.push_back(*v4);
-            }
-            else if (auto v6 = parseV6(s))
-            {
-                cfg.v6dns.push_back(*v6);
-            }
-        }
-    }
-
-    collectIpAddresses(bus, ifacePath, cfg);
-
     return cfg;
+}
+
+NetworkCache::NetworkCache(sdbusplus::async::context& ctx, std::string name) :
+    ctx(ctx), interface(std::move(name)),
+    path(std::format("{}/{}", networkRoot, interface)),
+    refresher(ctx, refreshDelay, [this] { return refresh(); })
+{}
+
+sdbusplus::async::task<> NetworkCache::run()
+{
+    // Any signal below the network root: PropertiesChanged of the
+    // interface or an address, InterfacesAdded or -Removed of an address.
+    namespace rules = sdbusplus::bus::match::rules;
+    sdbusplus::async::match changes(
+        ctx, rules::type::signal() + rules::path_namespace(networkRoot));
+
+    co_await refresh();
+    while (!ctx.stop_requested())
+    {
+        co_await changes.next();
+        refresher.trigger();
+    }
+}
+
+sdbusplus::async::task<std::vector<IpProperties>> NetworkCache::queryAddresses(
+    const std::string& service)
+{
+    std::vector<IpProperties> ips;
+    auto mapper = ObjectMapper(ctx)
+                      .service(ObjectMapper::default_service)
+                      .path(ObjectMapper::instance_path);
+    auto paths = co_await mapper.get_sub_tree_paths(path, 0, {IP::interface});
+    for (const auto& ipPath : paths)
+    {
+        try
+        {
+            ips.push_back(
+                co_await IP(ctx).service(service).path(ipPath).properties());
+        }
+        catch (const std::exception& e)
+        {
+            // The address may have gone away in the meantime.
+            lg2::debug("Network: skipping {PATH}: {ERR}", "PATH", ipPath, "ERR",
+                       e.what());
+        }
+    }
+    co_return ips;
+}
+
+sdbusplus::async::task<> NetworkCache::refresh()
+{
+    auto service =
+        co_await dbus::findService(ctx, path, EthernetInterface::interface);
+    if (!service)
+    {
+        if (config.present)
+        {
+            lg2::warning("Network interface {IF} not found on D-Bus", "IF",
+                         interface);
+        }
+        config = {};
+        co_return;
+    }
+
+    try
+    {
+        auto eth = co_await EthernetInterface(ctx)
+                       .service(*service)
+                       .path(path)
+                       .properties();
+        auto mac =
+            co_await MACAddress(ctx).service(*service).path(path).mac_address();
+        auto host = co_await SystemConfiguration(ctx)
+                        .service(*service)
+                        .path(sysConfigPath)
+                        .host_name();
+        auto ips = co_await queryAddresses(*service);
+
+        config = makeNetworkConfig(eth, mac, host, ips);
+        lg2::debug("Network: {IF} refreshed with {V4} IPv4 and {V6} IPv6 "
+                   "addresses",
+                   "IF", interface, "V4", config.haveV4 ? 1 : 0, "V6",
+                   config.v6addrs.size());
+    }
+    catch (const std::exception& e)
+    {
+        lg2::error("Network: failed to read {IF}: {ERR}", "IF", interface,
+                   "ERR", e.what());
+    }
 }
 
 } // namespace chif

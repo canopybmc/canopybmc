@@ -2,11 +2,10 @@
 // Copyright (C) 2026 9elements GmbH
 #pragma once
 
+#include "dbus.hpp"
 #include "ev_storage.hpp"
 
-#include <sdbusplus/bus.hpp>
-#include <sdbusplus/bus/match.hpp>
-#include <sdbusplus/message.hpp>
+#include <sdbusplus/async.hpp>
 #include <xyz/openbmc_project/Control/Boot/Mode/common.hpp>
 #include <xyz/openbmc_project/Control/Boot/Source/common.hpp>
 
@@ -23,6 +22,14 @@ namespace chif
 inline constexpr auto bootOrderEvName = "CQHBOOTORDER";
 inline constexpr auto bootNextEvName = "CQTBOOTNEXT";
 
+/** @brief Bridges the boot override settings to the boot order EVs.
+ *
+ *  The settings are xyz.openbmc_project.Control.Boot.* on host0, the EVs are
+ *  read by the host during POST. A one-time override becomes CQTBOOTNEXT,
+ *  which the host deletes once it booted from it. The settings are then
+ *  cleared. A persistent override moves the option to the front of
+ *  CQHBOOTORDER.
+ */
 class BootService
 {
   public:
@@ -32,7 +39,12 @@ class BootService
     using Mode = sdbusplus::common::xyz::openbmc_project::control::boot::Mode;
     using Modes = Mode::Modes;
 
-    BootService(sdbusplus::bus_t& bus, EvStorage& evStorage);
+    BootService(sdbusplus::async::context& ctx, EvStorage& evStorage);
+
+    /** @brief Applies the current settings and follows their changes until
+     *         the context stops.
+     */
+    sdbusplus::async::task<> run();
 
     /** @brief Parses the 16-bit UEFI option number out of a CQSBOOT#### EV
      *         name.
@@ -92,7 +104,35 @@ class BootService
     static std::vector<uint8_t> encodeOption(uint16_t option);
 
   private:
-    void syncEffective();
+    struct Settings
+    {
+        bool oneTime = false;
+        Sources source = Sources::Default;
+        Modes mode = Modes::Regular;
+    };
+
+    /** @brief Reads the settings and applies them to the EV store. */
+    sdbusplus::async::task<> sync();
+
+    /** @brief Clears the override settings after the host consumed a
+     *         one-time boot.
+     */
+    sdbusplus::async::task<> clearConsumedOverride();
+
+    /** @brief Returns the service that holds the boot settings.
+     *
+     *  @return The service name, or std::nullopt if it is not on D-Bus.
+     */
+    sdbusplus::async::task<std::optional<std::string>> settingsService();
+
+    /** @brief Reads the boot settings.
+     *
+     *  @param[in] service - The service that holds the settings.
+     *
+     *  @return The settings. Settings that cannot be read have their default
+     *          value.
+     */
+    sdbusplus::async::task<Settings> readSettings(const std::string& service);
 
     /** @brief Resolves the active phosphor boot target to a boot-option
      *         number.
@@ -104,22 +144,18 @@ class BootService
      *
      *  @return The option number, or std::nullopt for no override.
      */
-    std::optional<uint16_t> resolveTarget(Sources source, Modes mode);
+    std::optional<uint16_t> resolveTarget(Sources source, Modes mode) const;
 
     bool applyOneTime(uint16_t option);
     bool applyPersistent(uint16_t option);
     void clearOneTime();
 
     void onEvChanged(std::string_view name);
-    void clearOverrideSettings();
 
-    Sources getBootSource(const std::string& path);
-    Modes getBootMode(const std::string& path);
-    bool getOneTimeEnabled();
-
-    sdbusplus::bus_t& bus;
+    sdbusplus::async::context& ctx;
     EvStorage& evStorage;
-    std::vector<sdbusplus::bus::match_t> matches;
+    std::optional<std::string> settingsServiceName;
+    dbus::Debouncer syncer;
     /** @brief Set while BootService itself mutates the EV store, so
      *         onEvChanged() does not misread its own writes as a host-side
      *         consumption.

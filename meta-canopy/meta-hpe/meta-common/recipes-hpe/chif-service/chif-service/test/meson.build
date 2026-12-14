@@ -24,6 +24,7 @@ tests = [
     'boot_service',
     'ev_storage',
     'health_service',
+    'net_config',
     'net_packets',
     'platdef_extract',
     'platdef_query',
