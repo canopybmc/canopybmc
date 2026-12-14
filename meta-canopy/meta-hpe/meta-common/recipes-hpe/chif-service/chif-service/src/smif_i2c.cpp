@@ -191,15 +191,15 @@ void SmifService::i2cTransaction(const Request& req, Writer& writer)
         return;
     }
 
-    lg2::debug("I2C proxy: seg={SEG} bus={BUS} addr={ADDR} write={WR} "
-               "read={RD}",
+    lg2::debug("I2C proxy: segment {SEG} (i2c-{BUS}) address {ADDR}, "
+               "writing {WR} and reading {RD} bytes",
                "SEG", lg2::hex, i2c.segment, "BUS", it->second, "ADDR",
                lg2::hex, i2c.address, "WR", writeLen, "RD", i2c.readLen);
 
     if (int err = transfer(it->second, i2c, rsp.data); err != 0)
     {
-        lg2::warning("I2C proxy: transfer failed seg={SEG} addr={ADDR} "
-                     "bus={BUS}: {ERR}",
+        lg2::warning("I2C proxy: transfer to address {ADDR} on segment {SEG} "
+                     "(i2c-{BUS}) failed: {ERR}",
                      "SEG", lg2::hex, i2c.segment, "ADDR", lg2::hex,
                      i2c.address, "BUS", it->second, "ERR",
                      std::generic_category().message(err));

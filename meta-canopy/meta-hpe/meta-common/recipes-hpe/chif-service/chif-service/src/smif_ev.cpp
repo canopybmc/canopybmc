@@ -206,8 +206,8 @@ void SmifService::evStats(const Request& /*req*/, Writer& writer)
     constexpr uint32_t maxSizeKb(
         static_cast<uint32_t>(EvStorage::maxSize() / 1024));
 
-    lg2::debug("SMIF EV: stats count={CNT} free={REM}B max={MAX}KiB", "CNT",
-               count, "REM", remaining, "MAX", maxSizeKb);
+    lg2::debug("SMIF EV: {CNT} EVs stored, {REM} bytes free of {MAX} KiB",
+               "CNT", count, "REM", remaining, "MAX", maxSizeKb);
     writer.u32(code(EvError::success)).u32(remaining).u32(count).u32(maxSizeKb);
 }
 

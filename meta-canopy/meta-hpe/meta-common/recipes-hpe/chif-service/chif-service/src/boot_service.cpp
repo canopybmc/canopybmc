@@ -185,8 +185,8 @@ std::optional<uint16_t> BootService::resolveTarget(Sources source, Modes mode)
     auto option = matchOption(options, keywords);
     if (!option)
     {
-        lg2::warning("Boot override: no boot option matches target "
-                     "(source={SRC} mode={MODE})",
+        lg2::warning("Boot override: no boot option matches source {SRC} "
+                     "and mode {MODE}",
                      "SRC", Source::convertSourcesToString(source), "MODE",
                      Mode::convertModesToString(mode));
     }
@@ -285,7 +285,7 @@ void BootService::syncEffective()
     const Sources source = getBootSource(bootPath);
     const Modes mode = getBootMode(bootPath);
 
-    lg2::info("Boot settings sync: oneTime={ONE} source={SRC} mode={MODE}",
+    lg2::info("Boot settings sync: source {SRC}, mode {MODE}, one-time {ONE}",
               "ONE", oneTime, "SRC", Source::convertSourcesToString(source),
               "MODE", Mode::convertModesToString(mode));
 
