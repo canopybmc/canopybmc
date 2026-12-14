@@ -136,4 +136,4 @@ pre-stage:
     name: Restart CHIF service
     transport: *bmc_ssh
     parameters:
-      command: "systemctl restart xyz.openbmc_project.GxpChif.service"
+      command: "systemctl restart xyz.openbmc_project.Chif.service"

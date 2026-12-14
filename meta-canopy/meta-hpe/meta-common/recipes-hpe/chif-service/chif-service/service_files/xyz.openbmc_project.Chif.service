@@ -10,7 +10,7 @@ ExecStart=/usr/libexec/chif
 Restart=on-failure
 RestartSec=5
 Type=dbus
-BusName=xyz.openbmc_project.GxpChif
+BusName=xyz.openbmc_project.Chif
 StateDirectory=smbios chif
 
 # Security hardening

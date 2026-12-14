@@ -32,7 +32,7 @@ stages:
           executable: sh
           args:
             - "-c"
-            - "RESTARTS=$(systemctl show xyz.openbmc_project.GxpChif.service -p NRestarts --value); echo \"CHIF NRestarts=$RESTARTS\"; test \"$RESTARTS\" = \"0\""
+            - "RESTARTS=$(systemctl show xyz.openbmc_project.Chif.service -p NRestarts --value); echo \"CHIF NRestarts=$RESTARTS\"; test \"$RESTARTS\" = \"0\""
       - cmd: cmd
         name: SMBIOS MDR no restarts
         transport: *bmc_ssh

@@ -16,13 +16,13 @@ stages:
     on-failure: continue
     steps:
       - cmd: cmd
-        name: GxpChif on D-Bus
+        name: Chif on D-Bus
         transport: *bmc_ssh
         parameters:
           executable: busctl
           args: [list, --no-pager]
           expect:
-            - regex: "xyz\\.openbmc_project\\.GxpChif"
+            - regex: "xyz\\.openbmc_project\\.Chif"
       - cmd: cmd
         name: Smbios.MDR_V2 on D-Bus
         transport: *bmc_ssh

@@ -37,7 +37,7 @@
 
 namespace
 {
-constexpr auto dbusName = "xyz.openbmc_project.GxpChif";
+constexpr auto dbusName = "xyz.openbmc_project.Chif";
 constexpr auto evStorePath = "/xyz/openbmc_project/chif/ev_store";
 constexpr auto evFilePath = "/var/lib/chif/evs.dat";
 
@@ -115,7 +115,7 @@ int main(int argc, char** argv)
     std::string device = "/dev/chif24";
     bool verbose = false;
 
-    CLI::App app{"HPE GXP CHIF service"};
+    CLI::App app{"HPE CHIF service"};
     app.add_option("-d,--device", device, "CHIF device")->capture_default_str();
     app.add_flag("-v,--verbose", verbose,
                  "Log every CHIF packet with a hexdump at debug level");
@@ -123,7 +123,7 @@ int main(int argc, char** argv)
                "counters.");
     CLI11_PARSE(app, argc, argv);
 
-    lg2::info("GXP CHIF service starting, version 1.0.0");
+    lg2::info("CHIF service starting, version 1.0.0");
 
     auto channel = chif::DeviceChannel::open(device);
     if (!channel)
@@ -193,6 +193,6 @@ int main(int argc, char** argv)
 
     bus.detach_event();
     sd_event_unref(event);
-    lg2::info("GXP CHIF service exiting");
+    lg2::info("CHIF service exiting");
     return EXIT_SUCCESS;
 }

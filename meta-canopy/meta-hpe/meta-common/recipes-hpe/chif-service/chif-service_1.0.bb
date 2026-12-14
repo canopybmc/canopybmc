@@ -1,5 +1,5 @@
-SUMMARY = "GXP CHIF Service"
-DESCRIPTION = "CHIF (Channel Interface) service for HPE GXP BMC. \
+SUMMARY = "HPE CHIF Service"
+DESCRIPTION = "CHIF (Channel Interface) service for HPE BMCs. \
 Receives SMBIOS data from host BIOS via /dev/chif24 and triggers \
 smbios-mdr to populate the Redfish inventory."
 
@@ -20,7 +20,7 @@ S = "${UNPACKDIR}/${BP}"
 
 inherit meson pkgconfig ptest systemd
 
-SYSTEMD_SERVICE:${PN} = "xyz.openbmc_project.GxpChif.service"
+SYSTEMD_SERVICE:${PN} = "xyz.openbmc_project.Chif.service"
 
 DEPENDS += " \
     systemd \

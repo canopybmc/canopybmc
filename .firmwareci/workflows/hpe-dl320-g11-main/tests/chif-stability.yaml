@@ -67,7 +67,7 @@ stages:
         name: SMBIOS received in this cycle
         transport: *bmc_ssh
         parameters:
-          command: "journalctl -u xyz.openbmc_project.GxpChif.service --no-pager | grep -c 'MDR AgentSynchronizeData called'"
+          command: "journalctl -u xyz.openbmc_project.Chif.service --no-pager | grep -c 'MDR AgentSynchronizeData called'"
           expect:
             - regex: "^[1-9]"
 
@@ -222,13 +222,13 @@ stages:
         transport: *bmc_ssh
         parameters:
           executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.GxpChif.service"]
+          args: ["is-active", "xyz.openbmc_project.Chif.service"]
 
       - cmd: shell
         name: CHIF service did not restart (PID unchanged)
         transport: *bmc_ssh
         parameters:
-          command: "systemctl show -p NRestarts xyz.openbmc_project.GxpChif.service"
+          command: "systemctl show -p NRestarts xyz.openbmc_project.Chif.service"
           expect:
             - regex: "NRestarts=0"
 
@@ -238,7 +238,7 @@ stages:
         options:
           on-failure: continue
         parameters:
-          command: "journalctl -u xyz.openbmc_project.GxpChif.service --no-pager | grep -c 'MDR AgentSynchronizeData called'"
+          command: "journalctl -u xyz.openbmc_project.Chif.service --no-pager | grep -c 'MDR AgentSynchronizeData called'"
 
       - cmd: shell
         name: "[Report] Kernel go-bit drops"

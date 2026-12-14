@@ -85,7 +85,7 @@ stages:
               now=$(journalctl -k --no-pager | grep -c 'push: queue is full');
               if [ "$now" -gt "$full" ]; then
                 echo "CHIF push queue full ($full -> $now): restarting CHIF";
-                systemctl restart xyz.openbmc_project.GxpChif.service;
+                systemctl restart xyz.openbmc_project.Chif.service;
                 full=$now;
               fi;
               sleep 5;
@@ -135,7 +135,7 @@ stages:
         name: BootService resolved and applied one-time option (journal)
         transport: *bmc_ssh
         parameters:
-          command: "journalctl -u xyz.openbmc_project.GxpChif.service --no-pager | grep 'One-time boot: option'"
+          command: "journalctl -u xyz.openbmc_project.Chif.service --no-pager | grep 'One-time boot: option'"
           expect:
             - regex: "One-time boot: option"
       - cmd: shell
@@ -188,7 +188,7 @@ stages:
               now=$(journalctl -k --no-pager | grep -c 'push: queue is full');
               if [ "$now" -gt "$full" ]; then
                 echo "CHIF push queue full ($full -> $now): restarting CHIF";
-                systemctl restart xyz.openbmc_project.GxpChif.service;
+                systemctl restart xyz.openbmc_project.Chif.service;
                 full=$now;
               fi;
               sleep 5;
@@ -221,7 +221,7 @@ stages:
         parameters:
           command: >-
             for i in $(seq 1 30); do
-              journalctl -u xyz.openbmc_project.GxpChif.service --no-pager |
+              journalctl -u xyz.openbmc_project.Chif.service --no-pager |
                 grep -q 'One-time boot consumed' && { echo consumed; exit 0; }
               sleep 5;
             done;
