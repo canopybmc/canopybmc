@@ -275,8 +275,8 @@ void parseI2cEngine(std::span<const uint8_t> record,
         if (muxType == i2cMuxTypeCpld)
         {
             result[segment] = {cpldByte, selectMask};
-            lg2::debug("PlatDef I2C: engine={ENG} seg={SEG} cpld={CPLD} "
-                       "chan={CH}",
+            lg2::debug("PlatDef I2C: segment {SEG} on engine {ENG} is CPLD mux "
+                       "{CPLD} channel {CH}",
                        "ENG", engineId, "SEG", lg2::hex, segment, "CPLD",
                        lg2::hex, cpldByte, "CH", selectMask);
         }
@@ -307,8 +307,8 @@ std::span<const uint8_t> selectPlatDefBundle(std::span<const uint8_t> raw,
         if (headerBytes < idsEnd || totalSize <= headerBytes ||
             totalSize > raw.size() - offset)
         {
-            lg2::error("PlatDef: malformed bundle header at {OFF} "
-                       "(headerLength={HLEN}, count={CNT}, totalSize={TSZ})",
+            lg2::error("PlatDef: malformed bundle header at {OFF}: header "
+                       "length {HLEN}, {CNT} platforms, total size {TSZ}",
                        "OFF", lg2::hex, offset, "HLEN", bundle.headerLength,
                        "CNT", bundle.count, "TSZ", totalSize);
             return {};
@@ -364,8 +364,8 @@ std::vector<uint8_t> decompressPlatDef(std::span<const uint8_t> table)
         return {};
     }
 
-    lg2::info("PlatDef: table \"{DESC}\" v{MAJ}.{MIN}, "
-              "records={CNT}, compressedSize={CSZ}",
+    lg2::info("PlatDef: table \"{DESC}\" v{MAJ}.{MIN} with {CNT} records, "
+              "{CSZ} bytes compressed",
               "DESC", std::string(hdr.description), "MAJ", hdr.majorVersion,
               "MIN", hdr.minorVersion, "CNT", hdr.recordCount, "CSZ",
               hdr.compressedSize);
@@ -400,7 +400,7 @@ std::vector<uint8_t> decompressPlatDef(std::span<const uint8_t> table)
                                 compressed.data(), compressed.size());
     if (rc != Z_OK)
     {
-        lg2::error("PlatDef: zlib decompress failed, rc={RC}", "RC", rc);
+        lg2::error("PlatDef: zlib decompression failed with {RC}", "RC", rc);
         return {};
     }
 
@@ -524,15 +524,17 @@ std::unordered_map<uint8_t, int> buildSegmentBusMap(
         auto it = muxTopology.find(muxKey(muxIndex, mapping.channelValue));
         if (it == muxTopology.end())
         {
-            lg2::debug("I2C map: seg={SEG} unresolved (mux={MUX} chan={CH})",
-                       "SEG", lg2::hex, segId, "MUX", muxIndex, "CH",
-                       mapping.channelValue);
+            lg2::debug(
+                "I2C map: no kernel bus for segment {SEG} on mux {MUX} channel {CH}",
+                "SEG", lg2::hex, segId, "MUX", muxIndex, "CH",
+                mapping.channelValue);
             continue;
         }
         result[segId] = it->second;
-        lg2::debug("I2C map: seg={SEG} -> mux={MUX} chan={CH} -> i2c-{BUS}",
-                   "SEG", lg2::hex, segId, "MUX", muxIndex, "CH",
-                   mapping.channelValue, "BUS", it->second);
+        lg2::debug(
+            "I2C map: segment {SEG} on mux {MUX} channel {CH} is i2c-{BUS}",
+            "SEG", lg2::hex, segId, "MUX", muxIndex, "CH", mapping.channelValue,
+            "BUS", it->second);
     }
 
     lg2::info("I2C map: resolved {CNT} of {TOTAL} segments to kernel buses",
