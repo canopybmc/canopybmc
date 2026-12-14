@@ -43,16 +43,26 @@ struct EfiGuid
 
 static_assert(wire::Encodable<EfiGuid> && wire::Decodable<EfiGuid>);
 
-// Largest FFS file payload extractFfsFile() returns. The size comes from
-// the flash, so it is capped to keep a corrupt image from exhausting BMC
-// memory.
+/** @brief Largest FFS file payload extractFfsFile() returns.
+ *
+ *  The size comes from the flash, so it is capped to keep a corrupt image
+ *  from exhausting BMC memory.
+ */
 inline constexpr size_t maxFfsPayload = size_t{2} * 1024 * 1024;
 
-// Extracts the payload of an FFS file from a UEFI firmware image.
-// Scans for an FFS2 firmware volume whose extended header names it fvGuid,
-// then walks its files for fileGuid. A RAW or GUID-defined section header
-// at the start of a FREEFORM file is skipped. Returns an empty vector if
-// the file is not found or the image is malformed.
+/** @brief Extracts the payload of an FFS file from a UEFI firmware image.
+ *
+ *  Scans for an FFS2 firmware volume whose extended header names it fvGuid,
+ *  then walks its files for fileGuid. A RAW or GUID-defined section header at
+ *  the start of a FREEFORM file is skipped.
+ *
+ *  @param[in] rom - The firmware image.
+ *  @param[in] fvGuid - The name of the firmware volume.
+ *  @param[in] fileGuid - The name of the file.
+ *
+ *  @return The file payload, or an empty vector if the file is not found or
+ *          the image is malformed.
+ */
 [[nodiscard]] std::vector<uint8_t> extractFfsFile(
     const FlashReader& rom, const EfiGuid& fvGuid, const EfiGuid& fileGuid);
 

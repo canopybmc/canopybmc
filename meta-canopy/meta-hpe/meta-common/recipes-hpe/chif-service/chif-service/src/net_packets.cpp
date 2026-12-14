@@ -20,7 +20,7 @@ namespace
 
 constexpr size_t v4DnsSlots = 3;
 
-// The IPv4 settings shared by the iod_intf and pkt_8063 layouts.
+/** @brief The IPv4 settings shared by the iod_intf and pkt_8063 layouts. */
 struct V4Settings
 {
     uint32_t status = 0;
@@ -32,7 +32,12 @@ struct V4Settings
     std::array<uint32_t, v4DnsSlots> dns{};
 };
 
-// statDns is only reported in iod_intf!
+/** @brief Collects the IPv4 settings of a network configuration.
+ *
+ *  @param[in] net - The network configuration.
+ *  @param[in] reportDns - Whether to set statDns. Only iod_intf reports
+ *                         statDns.
+ */
 V4Settings v4Settings(const NetworkConfig& net, bool reportDns)
 {
     V4Settings s;
@@ -116,8 +121,11 @@ uint8_t v6Source(AddrOrigin o)
     return v6SrcStatic;
 }
 
-// Selects which BMC address(es) the host displays, based on which address
-// families are enabled and whether an IPv4 address is assigned.
+/** @brief Selects which BMC addresses the host displays.
+ *
+ *  The choice depends on which address families are enabled and whether an
+ *  IPv4 address is assigned.
+ */
 uint8_t postDisplayConfig(const NetworkConfig& net)
 {
     if (!net.present)
@@ -134,7 +142,10 @@ uint8_t postDisplayConfig(const NetworkConfig& net)
     return v4 ? postDispBoth : postDispIpv6;
 }
 
-// v6_addr, 20 bytes: [16 address][u8 prefix][u8 source][u8 state][reserved]
+/** @brief Encodes one v6_addr entry.
+ *
+ *  Layout, 20 bytes: [16 address][u8 prefix][u8 source][u8 state][reserved].
+ */
 void encodeV6(wire::ByteWriter& w, std::span<const uint8_t, 16> addr,
               uint8_t prefix, uint8_t source, uint8_t state)
 {

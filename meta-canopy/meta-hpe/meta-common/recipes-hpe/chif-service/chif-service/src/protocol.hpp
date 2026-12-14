@@ -14,18 +14,23 @@
 namespace chif
 {
 
-// Maximum CHIF packet size (kernel driver limit)
+/** @brief Maximum CHIF packet size, the limit of the kernel driver. */
 inline constexpr size_t maxPacketSize = 4096;
 inline constexpr uint16_t responseBit = (1U << 15);
 
-// Service IDs
+/** @name Service IDs
+ *  @{
+ */
 inline constexpr uint8_t smifServiceId = 0x00;
 inline constexpr uint8_t romServiceId = 0x02;
 inline constexpr uint8_t healthServiceId = 0x10;
+/** @} */
 
-// CHIF packet header:
-//   [u16 size][u16 sequence][u16 command][u8 service ID][u8 version]
-// size covers the whole packet, header included.
+/** @brief CHIF packet header.
+ *
+ *  Layout: [u16 size][u16 sequence][u16 command][u8 service ID][u8 version].
+ *  The size covers the whole packet, header included.
+ */
 struct Header
 {
     static constexpr size_t wireSize = 8;
@@ -63,8 +68,13 @@ struct Request
     std::span<const uint8_t> payload;
 };
 
-// Splits a received packet into header and payload. Returns nullopt if it
-// is shorter than a header.
+/** @brief Splits a received packet into header and payload.
+ *
+ *  @param[in] packet - The received packet.
+ *
+ *  @return The request, or std::nullopt if the packet is shorter than a
+ *          header.
+ */
 std::optional<Request> parseRequest(std::span<const uint8_t> packet) noexcept;
 
 enum class Error
@@ -94,11 +104,28 @@ class Reply
         return payloadWriter;
     }
 
-    // Writes the header for a reply to req with the given command field.
-    // Sequence, service ID and version are echoed from the request.
+    /** @brief Writes the header for a reply to a request.
+     *
+     *  Sequence, service ID and version are echoed from the request.
+     *
+     *  @param[in] req - The header of the request.
+     *  @param[in] command - The command field of the reply.
+     *
+     *  @return The size of the reply packet, or Error::replyOverflow if the
+     *          payload did not fit.
+     */
     HandlerResult finish(const Header& req, uint16_t command) noexcept;
 
-    // A standard reply has the request's command with the response bit set.
+    /** @brief Writes the header for a standard reply to a request.
+     *
+     *  A standard reply has the command of the request with the response
+     *  bit set.
+     *
+     *  @param[in] req - The header of the request.
+     *
+     *  @return The size of the reply packet, or Error::replyOverflow if the
+     *          payload did not fit.
+     */
     HandlerResult finish(const Header& req) noexcept
     {
         return finish(req, req.command | responseBit);
@@ -109,7 +136,7 @@ class Reply
     wire::ByteWriter payloadWriter;
 };
 
-// Handles all requests of one service ID.
+/** @brief Handles all requests of one service ID. */
 class ServiceHandler
 {
   public:
@@ -120,8 +147,15 @@ class ServiceHandler
     ServiceHandler& operator=(ServiceHandler&&) = delete;
     virtual ~ServiceHandler() = default;
 
-    // Handles req and writes the reply packet into reply. The handler
-    // must not keep references to either span.
+    /** @brief Handles a request and writes the reply packet.
+     *
+     *  The handler must not keep references to either span.
+     *
+     *  @param[in] req - The request.
+     *  @param[out] reply - The buffer for the reply packet.
+     *
+     *  @return The size of the reply packet, or the error.
+     */
     virtual HandlerResult handle(const Request& req,
                                  std::span<uint8_t> reply) = 0;
 

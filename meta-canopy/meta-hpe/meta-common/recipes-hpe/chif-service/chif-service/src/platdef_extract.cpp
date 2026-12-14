@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 9elements GmbH
 
-// Parse the HPE Platform Definition (PlatDef) blob and extract I2C
-// segment-to-bus mappings for the CHIF I2C proxy. The raw blob is
-// extracted from the host BIOS SPI flash via the UEFI FV parser
-// (uefi_fv.hpp), then decompressed and walked for I2CEngine records.
-//
-// The layout is provided by HPE.
+/** @file
+ *  @brief Parses the HPE Platform Definition (PlatDef) blob and extracts the
+ *         I2C segment to bus mappings for the CHIF I2C proxy.
+ *
+ *  The raw blob is extracted from the host BIOS SPI flash with the UEFI FV
+ *  parser in uefi_fv.hpp, then decompressed and walked for I2CEngine
+ *  records.
+ *
+ *  The layout is provided by HPE.
+ */
 
 #include "platdef_extract.hpp"
 
@@ -41,8 +45,11 @@ namespace
 
 constexpr std::string_view bundleSignature = "$PlatdefBundle1$";
 
-// [16 signature][u32 total size][u16 flags][u8 header length / 16]
-// [u8 count][count x u16 platform ID]
+/** @brief PlatDef bundle header.
+ *
+ *  Layout: [16 signature][u32 total size][u16 flags][u8 header length / 16]
+ *  [u8 count][count x u16 platform ID].
+ */
 struct BundleHeader
 {
     static constexpr size_t wireSize = 24;
@@ -67,7 +74,10 @@ struct BundleHeader
 constexpr size_t recordHeaderSize = 32;
 constexpr size_t recordUnit = 16;
 
-// [u8 type][u8 size / 16][u16 record ID][28 more header bytes]
+/** @brief PlatDef record header.
+ *
+ *  Layout: [u8 type][u8 size / 16][u16 record ID][28 more header bytes].
+ */
 struct RecordHeader
 {
     uint8_t type = 0;
@@ -83,7 +93,7 @@ struct RecordHeader
     }
 };
 
-// PlatDefTableData, the first record of a table
+/** @brief PlatDefTableData, the first record of a table. */
 struct TableData
 {
     static constexpr size_t wireSize = 112;
@@ -118,24 +128,30 @@ struct TableData
 constexpr uint8_t recordTypeI2CEngine = 14;
 constexpr uint8_t recordTypeEndOfTable = 255;
 constexpr uint8_t i2cMuxTypeCpld = 1;
-// After the record header: [16 reset primitive][16 alert primitive]
-// [u32 flags][u8 speed][u8 engine ID][u8 segment count][9 reserved]
+/** @brief Size of the fixed part of an I2CEngine record.
+ *
+ *  Layout after the record header: [16 reset primitive][16 alert primitive]
+ *  [u32 flags][u8 speed][u8 engine ID][u8 segment count][9 reserved].
+ */
 constexpr size_t i2cEngineFixedSize = 48;
 constexpr size_t i2cEngineIdOffset = 16 + 16 + 4 + 1;
 constexpr size_t i2cSegmentSize = 32;
 
-// CPLD register base address for mux index 0. Mux N maps to register
-// base + N. Derived from the device tree mux-reg-masks property.
+/** @brief CPLD register base address for mux index 0.
+ *
+ *  Mux N maps to register base + N. Derived from the device tree
+ *  mux-reg-masks property.
+ */
 constexpr uint8_t cpldRegisterBase = 0x84;
 
-// APML firmware volume GUID
+/** @brief APML firmware volume GUID. */
 constexpr EfiGuid apmlFvGuid = {
     0x7EBF5AB8,
     0x525E,
     0x417C,
     {0x9B, 0x6B, 0x5E, 0xF3, 0x67, 0x85, 0x69, 0x54}};
 
-// APML file GUID
+/** @brief APML file GUID. */
 constexpr EfiGuid apmlFileGuid = {
     0xC5F6001C,
     0x39B4,
@@ -167,8 +183,15 @@ uint16_t muxKey(uint8_t mux, uint8_t channel)
     return static_cast<uint16_t>((mux << 8) | channel);
 }
 
-// Scan sysfs for i2cmux channel to bus mappings. The mux devices are named
-// ahb@...:i2cmux@N and have channel-M links to their i2c-B child buses.
+/** @brief Scans sysfs for i2cmux channel to bus mappings.
+ *
+ *  The mux devices are named ahb@...:i2cmux@N and have channel-M links to
+ *  their i2c-B child buses.
+ *
+ *  @param[in] root - The sysfs directory with the mux devices.
+ *
+ *  @return A map from muxKey(mux, channel) to kernel bus number.
+ */
 std::unordered_map<uint16_t, int> scanMuxTopology(
     const std::filesystem::path& root)
 {
@@ -424,8 +447,9 @@ std::vector<uint8_t> extractPlatDef(std::optional<uint16_t> platformId)
     return extractPlatDef(*rom, platformId);
 }
 
-// Records are walked using the size field (in units of 16 bytes) as the
-// stride. Only I2CEngine records are parsed; all others are skipped.
+/** Records are walked using the size field, in units of 16 bytes, as the
+ *  stride. Only I2CEngine records are parsed, all others are skipped.
+ */
 std::unordered_map<uint8_t, I2cSegmentMapping> parseI2cSegments(
     std::span<const uint8_t> platDef)
 {
@@ -477,9 +501,10 @@ std::unordered_map<uint8_t, I2cSegmentMapping> parseI2cSegments(
     return result;
 }
 
-// PlatDef maps each segment to a CPLD register and channel value, sysfs
-// maps a mux index and channel number to a kernel bus. The mux index is
-// the CPLD register minus cpldRegisterBase.
+/** PlatDef maps each segment to a CPLD register and channel value, sysfs maps
+ *  a mux index and channel number to a kernel bus. The mux index is the CPLD
+ *  register minus cpldRegisterBase.
+ */
 std::unordered_map<uint8_t, int> buildSegmentBusMap(
     const std::unordered_map<uint8_t, I2cSegmentMapping>& segments,
     const std::filesystem::path& muxRoot)

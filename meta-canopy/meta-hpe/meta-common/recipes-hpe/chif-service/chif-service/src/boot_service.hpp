@@ -34,35 +34,76 @@ class BootService
 
     BootService(sdbusplus::bus_t& bus, EvStorage& evStorage);
 
-    // Parse the 16-bit UEFI option number out of a CQSBOOT#### EV name.
-    // Returns nullopt if the name is not a boot-option EV.
+    /** @brief Parses the 16-bit UEFI option number out of a CQSBOOT#### EV
+     *         name.
+     *
+     *  @param[in] evName - The EV name.
+     *
+     *  @return The option number, or std::nullopt if the name is not a
+     *          boot-option EV.
+     */
     static std::optional<uint16_t> optionNumber(std::string_view evName);
 
-    // Priority-ordered display-name keywords to match for a given boot target.
-    // This is kinda hacky mainly because I couldn't figure out if there's a
-    // common identifier that could be used to filter the boot values.
+    /** @brief Returns the display-name keywords to match for a boot target.
+     *
+     *  The keywords are in priority order. Matching on display names is a
+     *  workaround: no common identifier is known that could be used to
+     *  filter the boot options.
+     *
+     *  @param[in] source - The requested boot source.
+     *  @param[in] mode - The requested boot mode.
+     *
+     *  @return The keywords, empty if the target needs no override.
+     */
     static std::vector<std::string_view> targetKeywords(Sources source,
                                                         Modes mode);
 
-    // Return the option number of the first (option, displayName) pair whose
-    // name contains any keyword, tried in keyword priority order.
+    /** @brief Finds the boot option whose display name contains a keyword.
+     *
+     *  Keywords are tried in priority order.
+     *
+     *  @param[in] options - Pairs of option number and display name.
+     *  @param[in] keywords - The keywords in priority order.
+     *
+     *  @return The option number of the first matching pair, or
+     *          std::nullopt if none matches.
+     */
     static std::optional<uint16_t> matchOption(
         const std::vector<std::pair<uint16_t, std::string>>& options,
         const std::vector<std::string_view>& keywords);
 
-    // Parse the existing CQHBOOTORDER array and move `option` to the front
-    // (adding it if absent). Returns a byte blob.
+    /** @brief Moves an option to the front of a CQHBOOTORDER array.
+     *
+     *  Parses the existing array and moves the option to the front, adding
+     *  it if absent.
+     *
+     *  @param[in] current - The current CQHBOOTORDER payload.
+     *  @param[in] option - The option number to move to the front.
+     *
+     *  @return The new CQHBOOTORDER payload.
+     */
     static std::vector<uint8_t> reorderBootOrder(
         std::span<const uint8_t> current, uint16_t option);
 
-    // Encode a single option number as a uint16, mainly used for CQTBOOTNEXT.
+    /** @brief Encodes a single option number as a uint16.
+     *
+     *  Used mainly for CQTBOOTNEXT.
+     */
     static std::vector<uint8_t> encodeOption(uint16_t option);
 
   private:
     void syncEffective();
 
-    // Resolve the active phosphor target to a boot-option number by matching
-    // the CQSBOOT#### display names in the EV store. nullopt = no override.
+    /** @brief Resolves the active phosphor boot target to a boot-option
+     *         number.
+     *
+     *  Matches the CQSBOOT#### display names in the EV store.
+     *
+     *  @param[in] source - The requested boot source.
+     *  @param[in] mode - The requested boot mode.
+     *
+     *  @return The option number, or std::nullopt for no override.
+     */
     std::optional<uint16_t> resolveTarget(Sources source, Modes mode);
 
     bool applyOneTime(uint16_t option);
@@ -79,8 +120,10 @@ class BootService
     sdbusplus::bus_t& bus;
     EvStorage& evStorage;
     std::vector<sdbusplus::bus::match_t> matches;
-    // Set while BootService itself mutates the EV store, so its own writes are
-    // not misread as a host-side consumption in onEvChanged().
+    /** @brief Set while BootService itself mutates the EV store, so
+     *         onEvChanged() does not misread its own writes as a host-side
+     *         consumption.
+     */
     bool applyingOverride = false;
 };
 

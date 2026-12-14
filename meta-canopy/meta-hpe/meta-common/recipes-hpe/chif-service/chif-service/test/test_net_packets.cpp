@@ -21,8 +21,10 @@ namespace
 
 using EncodeFn = void (*)(const NetworkConfig&, wire::ByteWriter&);
 
-// Encodes into a buffer pre-filled with 0xee, so bytes the encoder does not
-// write stand out.
+/** @brief Encodes into a buffer pre-filled with 0xee.
+ *
+ *  Bytes the encoder does not write stand out.
+ */
 std::vector<uint8_t> encode(EncodeFn fn, const NetworkConfig& net, size_t size)
 {
     std::vector<uint8_t> buf(size, 0xee);

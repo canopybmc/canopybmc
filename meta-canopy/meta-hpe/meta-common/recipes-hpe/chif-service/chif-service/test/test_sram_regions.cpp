@@ -22,8 +22,8 @@ namespace fs = std::filesystem;
 
 namespace
 {
-constexpr uint32_t tagA = 0x41414141; // "AAAA"
-constexpr uint32_t tagB = 0x42424242; // "BBBB"
+constexpr uint32_t tagA = 0x41414141; ///< "AAAA"
+constexpr uint32_t tagB = 0x42424242; ///< "BBBB"
 } // namespace
 
 class SramRegionsTest : public ::testing::Test

@@ -72,8 +72,11 @@ PacketBuilder ffsHeader(const EfiGuid& name, uint8_t type, uint32_t size)
     return b;
 }
 
-// A 128 KiB flash image with one FFS2 volume at 64 KiB. It holds an
-// unrelated file and a FREEFORM file with a RAW section around payload.
+/** @brief Builds a 128 KiB flash image with one FFS2 volume at 64 KiB.
+ *
+ *  The volume holds an unrelated file and a FREEFORM file with a RAW
+ *  section around the payload.
+ */
 std::vector<uint8_t> makeImage(std::span<const uint8_t> payload,
                                const EfiGuid& volume = fvName,
                                const EfiGuid& file = fileName)
@@ -158,7 +161,9 @@ TEST(UefiFv, HugeVolumeLengthDoesNotOverflow)
     EXPECT_EQ(extractFfsFile(rom, fvName, fileName), std::vector<uint8_t>{1});
 }
 
-// A table data record (112 bytes) with the given flags and sizes.
+/** @brief Builds a table data record of 112 bytes with the given flags and
+ *         sizes.
+ */
 PacketBuilder tableData(uint16_t flags, uint32_t totalSize,
                         uint32_t compressedSize)
 {
@@ -169,8 +174,11 @@ PacketBuilder tableData(uint16_t flags, uint32_t totalSize,
     return b;
 }
 
-// Records: table data, an I2C engine with two segments (one behind a
-// CPLD mux), an unrelated record and the end marker.
+/** @brief Builds a PlatDef record list.
+ *
+ *  The records are table data, an I2C engine with two segments, one of them
+ *  behind a CPLD mux, an unrelated record and the end marker.
+ */
 std::vector<uint8_t> makeRecords()
 {
     PacketBuilder b;
@@ -253,8 +261,14 @@ TEST(PlatDef, UncompressedTableIsReturnedAsIs)
     EXPECT_EQ(decompressPlatDef(records), records);
 }
 
-// [signature][u32 total][u16 flags][u8 header length / 16][u8 count][ids]
-// padded to 32 bytes, followed by a 16-byte body.
+/** @brief Builds a PlatDef bundle.
+ *
+ *  Layout:
+ *  @code
+ *  [signature][u32 total][u16 flags][u8 header length / 16][u8 count][ids]
+ *  @endcode
+ *  padded to 32 bytes, followed by a 16-byte body.
+ */
 PacketBuilder bundle(std::initializer_list<uint16_t> ids, uint8_t fill)
 {
     PacketBuilder b;

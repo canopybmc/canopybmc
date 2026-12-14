@@ -56,7 +56,10 @@ bool setProperty(sdbusplus::bus_t& bus, const char* service, const char* path,
     }
 }
 
-// IPv4 addresses and masks are numeric values.
+/** @brief Parses an IPv4 address or mask.
+ *
+ *  IPv4 addresses and masks are numeric values.
+ */
 std::optional<uint32_t> parseV4(const std::string& s);
 std::optional<std::array<uint8_t, 16>> parseV6(const std::string& s);
 std::optional<std::array<uint8_t, 6>> parseMac(std::string_view s);

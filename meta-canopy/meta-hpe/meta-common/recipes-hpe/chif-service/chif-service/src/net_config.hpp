@@ -13,7 +13,10 @@
 namespace chif
 {
 
-// Keep the order!
+/** @brief Origin of an IP address.
+ *
+ *  Keep the order of the enumerators.
+ */
 enum class AddrOrigin : uint8_t
 {
     linkLocal,
