@@ -26,8 +26,8 @@ stages:
         transport: *bmc_ssh
         parameters:
           command: >-
-            systemctl restart xyz.openbmc_project.GxpChif.service && sleep 3 &&
-            journalctl -u xyz.openbmc_project.GxpChif.service -b --no-pager |
+            systemctl restart xyz.openbmc_project.Chif.service && sleep 3 &&
+            journalctl -u xyz.openbmc_project.Chif.service -b --no-pager |
             grep 'EV storage: loaded' | tail -n 1 |
             sed -n 's/.*loaded \([0-9]*\) entries.*/\1/p' | tee /tmp/ev-count
           expect:
@@ -38,8 +38,8 @@ stages:
         transport: *bmc_ssh
         parameters:
           command: >-
-            systemctl restart xyz.openbmc_project.GxpChif.service && sleep 3 &&
-            journalctl -u xyz.openbmc_project.GxpChif.service -b --no-pager |
+            systemctl restart xyz.openbmc_project.Chif.service && sleep 3 &&
+            journalctl -u xyz.openbmc_project.Chif.service -b --no-pager |
             grep 'EV storage: loaded' | tail -n 1
           expect:
             - regex: "entries from SRAM$"
@@ -61,9 +61,9 @@ stages:
         transport: *bmc_ssh
         parameters:
           command: >-
-            systemctl stop xyz.openbmc_project.GxpChif.service &&
+            systemctl stop xyz.openbmc_project.Chif.service &&
             rm -f /var/lib/chif/evs.dat &&
-            systemctl start xyz.openbmc_project.GxpChif.service && sleep 3 &&
+            systemctl start xyz.openbmc_project.Chif.service && sleep 3 &&
             echo restarted
           expect:
             - regex: "^restarted$"
@@ -73,7 +73,7 @@ stages:
         transport: *bmc_ssh
         parameters:
           command: >-
-            now=$(journalctl -u xyz.openbmc_project.GxpChif.service -b --no-pager |
+            now=$(journalctl -u xyz.openbmc_project.Chif.service -b --no-pager |
             grep 'EV storage: loaded' | tail -n 1 |
             sed -n 's/.*loaded \([0-9]*\) entries from SRAM.*/\1/p');
             [ "$now" = "$(cat /tmp/ev-count)" ] && echo "restored $now" ||

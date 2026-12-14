@@ -1,5 +1,5 @@
 project(
-    'gxp-chif-svc',
+    'chif-service',
     'cpp',
     version: '1.0.0',
     license: 'Apache-2.0',
@@ -26,7 +26,7 @@ systemd_system_unit_dir = systemd_dep.get_variable(
 )
 
 install_data(
-    'service_files/xyz.openbmc_project.GxpChif.service',
+    'service_files/xyz.openbmc_project.Chif.service',
     install_dir: systemd_system_unit_dir,
 )
 
@@ -36,7 +36,7 @@ udev_rules_dir = udev_dep.get_variable(
     pkgconfig_define: ['prefix', get_option('prefix')],
 ) / 'rules.d'
 
-install_data('service_files/90-gxp-chif.rules', install_dir: udev_rules_dir)
+install_data('service_files/90-chif.rules', install_dir: udev_rules_dir)
 
 core_deps = [
     libsystemd_dep,

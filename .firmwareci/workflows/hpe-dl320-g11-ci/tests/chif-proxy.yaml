@@ -22,13 +22,13 @@ stages:
         transport: *bmc_ssh
         parameters:
           executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.GxpChif.service"]
+          args: ["is-active", "xyz.openbmc_project.Chif.service"]
 
       - cmd: shell
         name: PlatDef extracted from host SPI flash
         transport: *bmc_ssh
         parameters:
-          command: "journalctl -u xyz.openbmc_project.GxpChif.service --no-pager | grep 'UEFI FV: extracted'"
+          command: "journalctl -u xyz.openbmc_project.Chif.service --no-pager | grep 'UEFI FV: extracted'"
           expect:
             - regex: "extracted \\d+ bytes"
 
@@ -36,7 +36,7 @@ stages:
         name: PlatDef decompressed with records
         transport: *bmc_ssh
         parameters:
-          command: "journalctl -u xyz.openbmc_project.GxpChif.service --no-pager | grep 'PlatDef: decompressed'"
+          command: "journalctl -u xyz.openbmc_project.Chif.service --no-pager | grep 'PlatDef: decompressed'"
           expect:
             - regex: "decompressed \\d+ bytes"
 
@@ -44,7 +44,7 @@ stages:
         name: I2C segment mappings parsed
         transport: *bmc_ssh
         parameters:
-          command: "journalctl -u xyz.openbmc_project.GxpChif.service --no-pager | grep 'parsed.*I2C segment'"
+          command: "journalctl -u xyz.openbmc_project.Chif.service --no-pager | grep 'parsed.*I2C segment'"
           expect:
             - regex: "parsed \\d+ I2C segment mappings"
 
@@ -52,7 +52,7 @@ stages:
         name: I2C segments resolved to kernel buses
         transport: *bmc_ssh
         parameters:
-          command: "journalctl -u xyz.openbmc_project.GxpChif.service --no-pager | grep 'I2C map: resolved'"
+          command: "journalctl -u xyz.openbmc_project.Chif.service --no-pager | grep 'I2C map: resolved'"
           expect:
             - regex: "resolved \\d+ of \\d+ segments"
 

@@ -43,7 +43,7 @@ RDEPENDS:${PN}-system = " \
         dbus-sensors \
         entity-manager \
         fru-synthesizer \
-        gxp-chif-service \
+        chif-service \
         phosphor-virtual-sensor \
         platform-init \
         smbios-mdr \
