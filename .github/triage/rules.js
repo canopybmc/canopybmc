@@ -158,7 +158,7 @@ const COMPONENTS = [
   },
   {
     label: 'topic/hpe/chif',
-    names: ['chif', 'gxp-chif-service', 'gxp-chif-svc', 'chif-svc', 'platdef', 'ev storage'],
+    names: ['chif', 'chif-service', 'chif-svc', 'gxp-chif-svc', 'platdef', 'ev storage'],
     words: [],
   },
   {

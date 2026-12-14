@@ -93,7 +93,7 @@ stages:
               now=$(journalctl -k --no-pager | grep -c 'push: queue is full');
               if [ "$now" -gt "$full" ]; then
                 echo "CHIF push queue full ($full -> $now): restarting CHIF";
-                systemctl restart xyz.openbmc_project.GxpChif.service;
+                systemctl restart xyz.openbmc_project.Chif.service;
                 full=$now;
               fi;
               sleep 5;

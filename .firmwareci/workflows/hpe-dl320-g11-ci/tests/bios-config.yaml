@@ -83,7 +83,7 @@ stages:
               now=$(journalctl -k --no-pager | grep -c 'push: queue is full');
               if [ "$now" -gt "$full" ]; then
                 echo "CHIF push queue full ($full -> $now): restarting CHIF";
-                systemctl restart xyz.openbmc_project.GxpChif.service;
+                systemctl restart xyz.openbmc_project.Chif.service;
                 full=$now;
               fi;
               sleep 5;
@@ -107,7 +107,7 @@ stages:
         transport: *bmc_ssh
         parameters:
           executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.GxpChif.service"]
+          args: ["is-active", "xyz.openbmc_project.Chif.service"]
       - cmd: shell
         name: Boot option EVs (CQSBOOT) persisted by firmware
         transport: *bmc_ssh
@@ -120,7 +120,7 @@ stages:
         name: BiosConfigService published boot options (journal)
         transport: *bmc_ssh
         parameters:
-          command: "journalctl -u xyz.openbmc_project.GxpChif.service --no-pager | grep 'BIOS config: published'"
+          command: "journalctl -u xyz.openbmc_project.Chif.service --no-pager | grep 'BIOS config: published'"
           expect:
             - regex: "published [1-9][0-9]* boot option"
       - cmd: cmd

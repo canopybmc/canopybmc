@@ -19,7 +19,7 @@ stages:
         transport: *bmc_ssh
         parameters:
           executable: systemctl
-          args: ["is-active", "xyz.openbmc_project.GxpChif.service"]
+          args: ["is-active", "xyz.openbmc_project.Chif.service"]
       - cmd: cmd
         name: Network service registered on D-Bus
         transport: *bmc_ssh
