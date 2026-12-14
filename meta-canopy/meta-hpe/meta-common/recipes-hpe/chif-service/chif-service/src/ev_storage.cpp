@@ -44,7 +44,9 @@ constexpr size_t maxEntries = (maxEvFileSize - headerSize) / entryOverhead;
 struct SlotHeader
 {
     static constexpr size_t wireSize = 3 * sizeof(uint32_t);
-    // The CRC covers the header up to here, then the image.
+    /** @brief End of the header part the CRC covers. The CRC then covers the
+     *         image.
+     */
     static constexpr size_t crcOffset = 2 * sizeof(uint32_t);
 
     uint32_t sequence = 0;

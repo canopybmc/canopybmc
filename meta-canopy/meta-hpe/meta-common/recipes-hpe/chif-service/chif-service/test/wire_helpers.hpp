@@ -112,8 +112,14 @@ inline std::string stringAt(std::span<const uint8_t> b, size_t off)
     return out;
 }
 
-// Runs one request packet through a handler. Returns the reply size, or -1
-// if the handler sends no reply.
+/** @brief Runs one request packet through a handler.
+ *
+ *  @param[in] handler - The handler under test.
+ *  @param[in] packet - The request packet.
+ *  @param[out] reply - The buffer for the reply packet.
+ *
+ *  @return The reply size, or -1 if the handler sends no reply.
+ */
 inline int handleInto(ServiceHandler& handler, std::span<const uint8_t> packet,
                       std::span<uint8_t> reply)
 {

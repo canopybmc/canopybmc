@@ -13,7 +13,7 @@
 namespace chif
 {
 
-// Random read access to a flash image, without reading all of it.
+/** @brief Random read access to a flash image, without reading all of it. */
 class FlashReader
 {
   public:
@@ -26,12 +26,15 @@ class FlashReader
 
     virtual uint64_t size() const noexcept = 0;
 
-    // Fills buf from offset. Fails if the range is not fully inside the
-    // image or the read fails.
+    /** @brief Fills buf from offset in the image.
+     *
+     *  @return false if the range is not fully inside the image or the read
+     *          fails.
+     */
     virtual bool read(uint64_t offset, std::span<uint8_t> buf) const = 0;
 };
 
-// An image in memory
+/** @brief An image in memory. */
 class SpanFlash final : public FlashReader
 {
   public:
@@ -49,7 +52,7 @@ class SpanFlash final : public FlashReader
     std::span<const uint8_t> image;
 };
 
-// A file or MTD character device
+/** @brief A file or MTD character device. */
 class FileFlash final : public FlashReader
 {
     struct Key
@@ -76,8 +79,12 @@ class FileFlash final : public FlashReader
     uint64_t fileSize;
 };
 
-// Device node of the MTD partition with the given name, from /proc/mtd, or
-// an empty path
+/** @brief Finds the device node of the MTD partition with the given name.
+ *
+ *  @param[in] procMtd - The partition list to search.
+ *
+ *  @return The device node, or an empty path.
+ */
 std::filesystem::path findMtdDevice(
     std::string_view name, const std::filesystem::path& procMtd = "/proc/mtd");
 

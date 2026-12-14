@@ -109,8 +109,11 @@ class EntryWriter
         return len <= writer.remaining();
     }
 
-    // Append {recordId, offset} and length bytes of the record at offset.
-    // Bytes past the end of the record read as zero.
+    /** @brief Appends {recordId, offset} and length bytes of the record at
+     *         offset.
+     *
+     *  Bytes past the end of the record read as zero.
+     */
     void append(const Record& rec, uint16_t offset, uint16_t length)
     {
         writer.u16(rec.id).u16(offset);

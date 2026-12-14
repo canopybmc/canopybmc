@@ -41,16 +41,14 @@ void SmifService::setSegmentBusMap(
               segmentToBus.size());
 }
 
-// ---------------------------------------------------------------------------
-// Security state (0x0139 get, 0x0158 set)
-// ---------------------------------------------------------------------------
-
+/** @brief Handles security state get, command 0x0139. */
 void SmifService::securityStateGet(const Request& /*req*/, Writer& writer)
 {
     // pkt_8139: [u32 error][u8 security state][3 reserved]
     writer.u32(0).u8(static_cast<uint8_t>(SecurityState::production)).zeros(3);
 }
 
+/** @brief Handles security state set, command 0x0158. */
 void SmifService::securityStateSet(const Request& req, Writer& writer)
 {
     // The BIOS sends its security state value. Accept and log it.
@@ -60,13 +58,13 @@ void SmifService::securityStateSet(const Request& req, Writer& writer)
     writer.u32(0);
 }
 
-// ---------------------------------------------------------------------------
-// Field access (0x0153)
-//
-// Request and reply payload: [u32 rcode][u32 op][u32 size][u32 reserved]
-// [256 buffer]
-// ---------------------------------------------------------------------------
-
+/** @brief Handles field access, command 0x0153.
+ *
+ *  Request and reply payload:
+ *  @code
+ *  [u32 rcode][u32 op][u32 size][u32 reserved][256 buffer]
+ *  @endcode
+ */
 void SmifService::fieldAccess(const Request& req, Writer& writer)
 {
     constexpr size_t fieldBufSize = 256;
@@ -99,10 +97,7 @@ void SmifService::fieldAccess(const Request& req, Writer& writer)
         .paddedString(value, fieldBufSize);
 }
 
-// ---------------------------------------------------------------------------
-// Dispatch
-// ---------------------------------------------------------------------------
-
+/** @brief Dispatches a request to the handler of its command. */
 HandlerResult SmifService::handle(const Request& req, std::span<uint8_t> reply)
 {
     Reply out(reply);

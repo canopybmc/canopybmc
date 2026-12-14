@@ -44,7 +44,9 @@ constexpr auto evFilePath = "/var/lib/chif/evs.dat";
 using FactoryResetObject = sdbusplus::server::object_t<
     sdbusplus::server::xyz::openbmc_project::common::FactoryReset>;
 
-// Lets other services, e.g. the CMOS reset, empty the EV store.
+/** @brief Lets other services, for example the CMOS reset, empty the EV
+ *         store.
+ */
 class EvStoreObject : public FactoryResetObject
 {
   public:
@@ -66,9 +68,11 @@ class EvStoreObject : public FactoryResetObject
     chif::EvStorage& evStorage;
 };
 
-// Loads the PlatDef from the host flash and installs it with the I2C
-// segment map. The flash does not change while the BMC runs, so this is
-// done once.
+/** @brief Loads the PlatDef from the host flash and installs it with the I2C
+ *         segment map.
+ *
+ *  The flash does not change while the BMC runs, so this is done once.
+ */
 void installPlatDef(chif::SmifService& smif, std::optional<uint16_t> serverId)
 {
     auto platDef = chif::extractPlatDef(serverId);
@@ -84,8 +88,11 @@ void installPlatDef(chif::SmifService& smif, std::optional<uint16_t> serverId)
     smif.setPlatDef(std::move(platDef));
 }
 
-// SIGTERM and SIGINT stop the service, SIGUSR1 toggles the packet trace,
-// SIGUSR2 logs the packet counters.
+/** @brief Handles the signals of the service.
+ *
+ *  SIGTERM and SIGINT stop the service, SIGUSR1 toggles the packet trace,
+ *  SIGUSR2 logs the packet counters.
+ */
 int onSignal(sd_event_source* source, const struct signalfd_siginfo* si,
              void* userdata)
 {

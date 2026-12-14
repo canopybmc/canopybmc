@@ -51,8 +51,10 @@ class RomServiceTest : public ::testing::Test
         return test::handleInto(*service, packet, respBuf);
     }
 
-    // Wrap raw SMBIOS records in HPE ROM blob format.
-    // Format: uint32_t count, then count x (uint16_t size + raw record).
+    /** @brief Wraps raw SMBIOS records in the HPE ROM blob format.
+     *
+     *  Format: uint32_t count, then count x (uint16_t size + raw record).
+     */
     static std::vector<uint8_t> wrapInBlob(
         const std::vector<std::vector<uint8_t>>& records)
     {

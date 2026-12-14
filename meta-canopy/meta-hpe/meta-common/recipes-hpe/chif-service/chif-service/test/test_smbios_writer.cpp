@@ -30,8 +30,10 @@ namespace
 constexpr size_t headersSize =
     MdrHeader::wireSize + Smbios3EntryPoint::wireSize;
 
-// Minimal SMBIOS Type 1 record (System Information): formatted area of 27
-// bytes and one string.
+/** @brief Builds a minimal SMBIOS Type 1 record (System Information).
+ *
+ *  The record has a formatted area of 27 bytes and one string.
+ */
 std::vector<uint8_t> makeType1Record()
 {
     std::vector<uint8_t> rec = {0x01, 0x1B, 0x01, 0x00};
@@ -40,7 +42,9 @@ std::vector<uint8_t> makeType1Record()
     return rec;
 }
 
-// Minimal SMBIOS Type 17 record (Memory Device), SMBIOS 3.3 length.
+/** @brief Builds a minimal SMBIOS Type 17 record (Memory Device) with the
+ *         SMBIOS 3.3 length.
+ */
 std::vector<uint8_t> makeType17Record()
 {
     std::vector<uint8_t> rec = {0x11, 0x54, 0x11, 0x00};
@@ -49,7 +53,10 @@ std::vector<uint8_t> makeType17Record()
     return rec;
 }
 
-// HPE ROM blob: [u32 count] count x ([u16 size][record])
+/** @brief Wraps SMBIOS records in an HPE ROM blob.
+ *
+ *  Layout: [u32 count] count x ([u16 size][record]).
+ */
 std::vector<uint8_t> wrapInBlob(
     const std::vector<std::vector<uint8_t>>& records)
 {

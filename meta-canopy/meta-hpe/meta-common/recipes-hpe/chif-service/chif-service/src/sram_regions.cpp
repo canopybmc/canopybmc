@@ -32,10 +32,16 @@ namespace chif
 namespace
 {
 
-// Table header: [4B magic][1B version][1B count][2B reserved][4B CRC32]
+/** @name Table header
+ *
+ *  Layout: [4B magic][1B version][1B count][2B reserved][4B CRC32].
+ *  @{
+ */
 constexpr size_t headerSize = 12;
 constexpr size_t crcOffset = 8;
-// Table entry: [4B tag][4B offset][4B size]
+/** @} */
+
+/** @brief Size of a table entry: [4B tag][4B offset][4B size]. */
 constexpr size_t entrySize = 12;
 
 constexpr size_t maxEntries =
@@ -64,7 +70,9 @@ std::optional<size_t> partitionSize(int fd)
     return std::nullopt;
 }
 
-// CRC32 over the whole table with the CRC field taken as zero
+/** @brief Computes the CRC32 over the whole table with the CRC field taken
+ *         as zero.
+ */
 uint32_t tableCrc(std::span<const uint8_t> table)
 {
     constexpr std::array<uint8_t, sizeof(uint32_t)> zero{};

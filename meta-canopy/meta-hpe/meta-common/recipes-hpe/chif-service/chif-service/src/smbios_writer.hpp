@@ -15,9 +15,11 @@
 namespace chif
 {
 
-// MDR V2 header written at the start of /var/lib/smbios/smbios2.
-// Must match smbios-mdr's MDRSMBIOSHeader: [u8 directory version]
-// [u8 MDR type][u32 timestamp][u32 data size]
+/** @brief MDR V2 header written at the start of /var/lib/smbios/smbios2.
+ *
+ *  Must match MDRSMBIOSHeader of smbios-mdr:
+ *  [u8 directory version][u8 MDR type][u32 timestamp][u32 data size].
+ */
 struct MdrHeader
 {
     static constexpr size_t wireSize = 10;
@@ -43,7 +45,11 @@ struct MdrHeader
     }
 };
 
-// SMBIOS 3.0 Entry Point (24 bytes), placed immediately after MDR header.
+/** @brief SMBIOS 3.0 Entry Point.
+ *
+ *  The entry point is 24 bytes long and placed immediately after the MDR
+ *  header.
+ */
 struct Smbios3EntryPoint
 {
     static constexpr size_t wireSize = 24;
@@ -88,8 +94,11 @@ struct Smbios3EntryPoint
         return ep;
     }
 
-    // The checksum that makes all bytes of the encoded entry point sum to
-    // zero (mod 256).
+    /** @brief Computes the checksum of the entry point.
+     *
+     *  @return The checksum that makes all bytes of the encoded entry point
+     *          sum to zero modulo 256.
+     */
     uint8_t computeChecksum() const;
 };
 
@@ -97,41 +106,61 @@ static_assert(wire::Encodable<MdrHeader> && wire::Decodable<MdrHeader>);
 static_assert(wire::Encodable<Smbios3EntryPoint> &&
               wire::Decodable<Smbios3EntryPoint>);
 
-// Safety limits for host-provided data
-inline constexpr size_t maxSmbiosDataSize = size_t{1024} * 1024; // 1 MiB
+/** @name Safety limits for host-provided data
+ *  @{
+ */
+inline constexpr size_t maxSmbiosDataSize = size_t{1024} * 1024; ///< 1 MiB
 inline constexpr uint32_t maxRecordsPerMessage = 1000;
+/** @} */
 
-// Accumulates SMBIOS records and writes the final smbios2 file
-// with MDR header + SMBIOS 3.0 Entry Point + raw records.
+/** @brief Accumulates SMBIOS records and writes the final smbios2 file.
+ *
+ *  The file holds the MDR header, the SMBIOS 3.0 Entry Point and the raw
+ *  records.
+ */
 class SmbiosWriter
 {
   public:
-    // Directory where smbios files live (default: /var/lib/smbios/)
+    /** @brief Constructs the writer.
+     *
+     *  @param[in] dir - Directory where the smbios files live.
+     */
     explicit SmbiosWriter(std::filesystem::path dir = "/var/lib/smbios");
 
-    // Begin a new SMBIOS session and clear any accumulated records.
+    /** @brief Begins a new SMBIOS session and clears the stored records. */
     void begin();
 
-    // Append one SMBIOS record.
+    /** @brief Appends one SMBIOS record. */
     void addRecord(std::span<const uint8_t> record);
 
-    // Append the SMBIOS records of a ROM multi-record message:
-    //   [u32 count] count x ([u16 size][record of size bytes])
+    /** @brief Appends the SMBIOS records of a ROM multi-record message.
+     *
+     *  @param[in] message - The message:
+     *                       [u32 count] count x ([u16 size][record]).
+     */
     void addRecords(std::span<const uint8_t> message);
 
-    // Finalize: construct the SMBIOS 3.0 EP and MDR header, and write the
-    // smbios2 file atomically. Returns true on success.
+    /** @brief Writes the smbios2 file.
+     *
+     *  Constructs the SMBIOS 3.0 Entry Point and the MDR header, and writes
+     *  the smbios2 file atomically.
+     *
+     *  @return true on success.
+     */
     bool finalize();
 
-    // Get the total accumulated data size (all records).
+    /** @brief Returns the total size of all stored records. */
     size_t dataSize() const;
 
-    // Get the path to the final smbios2 file.
+    /** @brief Returns the path to the final smbios2 file. */
     std::filesystem::path outputPath() const;
 
   private:
-    // The directory version of the existing smbios2 file, so it keeps
-    // increasing across service restarts.
+    /** @brief Returns the directory version of the existing smbios2 file.
+     *
+     *  Starting from it keeps the version increasing across service
+     *  restarts.
+     */
     uint8_t previousDirVersion() const;
 
     std::filesystem::path dir;

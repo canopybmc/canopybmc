@@ -54,7 +54,7 @@ class ByteReader
         return read<uint64_t>();
     }
 
-    // Returns the next n bytes, or an empty span past the end.
+    /** @brief Returns the next n bytes, or an empty span past the end. */
     constexpr std::span<const uint8_t> bytes(size_t n) noexcept
     {
         return take(n);
@@ -75,7 +75,7 @@ class ByteReader
         take(n);
     }
 
-    // Returns the rest of the buffer and moves to its end.
+    /** @brief Returns the rest of the buffer and moves to its end. */
     constexpr std::span<const uint8_t> rest() noexcept
     {
         return take(remaining());
@@ -181,8 +181,10 @@ class ByteWriter
         return *this;
     }
 
-    // Like fixedString, but without the guaranteed NUL: a string of exactly
-    // width bytes fills the whole field.
+    /** @brief Like fixedString, but without the guaranteed NUL.
+     *
+     *  A string of exactly width bytes fills the whole field.
+     */
     constexpr ByteWriter& paddedString(std::string_view s,
                                        size_t width) noexcept
     {
@@ -195,15 +197,22 @@ class ByteWriter
         return *this;
     }
 
-    // Claims the next n bytes for the caller to fill, e.g. through a nested
-    // ByteWriter. Returns an empty span on overflow.
+    /** @brief Claims the next n bytes for the caller to fill.
+     *
+     *  The caller can fill them through a nested ByteWriter, for example.
+     *
+     *  @return The claimed bytes, or an empty span on overflow.
+     */
     constexpr std::span<uint8_t> reserve(size_t n) noexcept
     {
         return take(n);
     }
 
-    // Overwrites an already written value, e.g. a length known only at the
-    // end. Fails if the range was not written yet.
+    /** @brief Overwrites an already written value.
+     *
+     *  Used for values such as a length known only at the end. Fails if the
+     *  range was not written yet.
+     */
     template <Integer T>
     constexpr ByteWriter& patch(size_t offset, T value) noexcept
     {
