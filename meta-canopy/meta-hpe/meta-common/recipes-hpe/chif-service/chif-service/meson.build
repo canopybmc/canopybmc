@@ -94,3 +94,7 @@ executable(
 if get_option('tests').allowed()
     subdir('test')
 endif
+
+if get_option('fuzzing').enabled()
+    subdir('fuzz')
+endif
