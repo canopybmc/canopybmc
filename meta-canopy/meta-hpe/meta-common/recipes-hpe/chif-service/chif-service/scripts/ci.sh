@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 BUILD_ROOT=${BUILD_ROOT:-build-ci}
 
 sources() {
-    find src test -name '*.cpp' -o -name '*.hpp'
+    find src test fuzz -name '*.cpp' -o -name '*.hpp'
 }
 
 SUBPROJECT_OPTS="-Dsdbusplus:werror=false -Dphosphor-logging:werror=false
@@ -20,7 +20,8 @@ case "${1:-}" in
     format)
         # shellcheck disable=SC2046
         clang-format --dry-run --Werror $(sources)
-        meson format --check-only meson.build meson.options test/meson.build
+        meson format --check-only meson.build meson.options test/meson.build \
+            fuzz/meson.build
         ;;
     gcc)
         rm -rf "$BUILD_ROOT/gcc"
@@ -48,8 +49,20 @@ case "${1:-}" in
         run-clang-tidy -p "$BUILD_ROOT/tidy" -quiet \
             "$(pwd)/(src|test)/.*\.cpp$"
         ;;
+    fuzz)
+        rm -rf "$BUILD_ROOT/fuzz"
+        CC=clang CXX=clang++ meson setup "$BUILD_ROOT/fuzz" \
+            -Dbuildtype=debug -Dtests=disabled -Dfuzzing=enabled \
+            $SUBPROJECT_OPTS -Db_sanitize=address,undefined -Db_lundef=false
+        meson compile -C "$BUILD_ROOT/fuzz"
+        for f in "$BUILD_ROOT"/fuzz/fuzz/fuzz_*; do
+            [ -x "$f" ] && [ -f "$f" ] || continue
+            echo "Fuzzing $(basename "$f")"
+            "$f" -max_total_time="${FUZZ_SECONDS:-30}" -rss_limit_mb=2048
+        done
+        ;;
     *)
-        echo "usage: $0 format|gcc|sanitize|tidy" >&2
+        echo "usage: $0 format|gcc|sanitize|tidy|fuzz" >&2
         exit 2
         ;;
 esac
