@@ -31,26 +31,34 @@ namespace
 
 constexpr size_t maxTransfer = 32;
 
-// Error codes (provided by HPE)
+/** @name Error codes, provided by HPE
+ *  @{
+ */
 constexpr uint32_t i2cSuccess = 0;
 constexpr uint32_t i2cGeneralError = 101;
 constexpr uint32_t i2cBusTimeout = 105;
 constexpr uint32_t i2cSegmentNotFound = 108;
 constexpr uint32_t i2cAddressNack = 116;
+/** @} */
 
-// Request: [12 reserved][u16 address][u8 segment][u8 write length]
-//          [u8 read length][write data]
+/** @brief I2C transaction request.
+ *
+ *  Layout: [12 reserved][u16 address][u8 segment][u8 write length]
+ *  [u8 read length][write data].
+ */
 struct I2cRequest
 {
-    uint16_t address = 0; // 8-bit address, R/W bit clear
+    uint16_t address = 0; ///< 8-bit address, R/W bit clear.
     uint8_t segment = 0;
     std::span<const uint8_t> writeData;
     uint8_t readLen = 0;
 };
 
-// Reply (pkt_8072, 49 bytes): [u32 error][8 reserved][u16 address]
-//                             [u8 segment][u8 reserved][u8 read length]
-//                             [32 read data]
+/** @brief I2C transaction reply, pkt_8072, 49 bytes.
+ *
+ *  Layout: [u32 error][8 reserved][u16 address][u8 segment][u8 reserved]
+ *  [u8 read length][32 read data].
+ */
 struct I2cReply
 {
     static constexpr size_t wireSize = 49;
@@ -83,7 +91,10 @@ uint32_t errorFromErrno(int err)
     }
 }
 
-// Runs the transfer on /dev/i2c-<bus>. Returns 0 or an errno value.
+/** @brief Runs the transfer on /dev/i2c-<bus>.
+ *
+ *  @return 0 or an errno value.
+ */
 int transfer(int bus, const I2cRequest& req, std::span<uint8_t> readBuf)
 {
     const std::string path(std::format("/dev/i2c-{}", bus));

@@ -20,9 +20,13 @@ void appendLe16(std::vector<uint8_t>& out, uint16_t value)
     out.push_back(static_cast<uint8_t>((value >> 8) & 0xff));
 }
 
-// Build a CQSBOOT#### EV payload (evBoot) whose UEFI variable holds `name`
-// as a NUL-terminated UTF-16LE string, with `structuredBootStrLen` bytes of
-// filler in the structured-boot-string region.
+/** @brief Builds a CQSBOOT#### EV payload (evBoot).
+ *
+ *  @param[in] name - The name the UEFI variable holds, as a NUL-terminated
+ *                    UTF-16LE string.
+ *  @param[in] structuredBootStrLen - The number of filler bytes in the
+ *                                    structured-boot-string region.
+ */
 std::vector<uint8_t> makeEvBoot(const std::string& name,
                                 uint16_t structuredBootStrLen = 4)
 {

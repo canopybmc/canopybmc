@@ -216,9 +216,11 @@ void SmifService::evState(const Request& /*req*/, Writer& writer)
     writer.u32(0).u32(1);
 }
 
-// BIOS image authentication status (Secure Start)
-// Reports "all authenticated" as required by HPE's reference implementation,
-// which does not verify anything either.
+/** @brief Reports the BIOS image authentication status for Secure Start.
+ *
+ *  Reports "all authenticated" as required by HPE's reference
+ *  implementation, which does not verify anything either.
+ */
 void SmifService::evAuthStatus(const Request& /*req*/, Writer& writer)
 {
     constexpr size_t payloadSize = 124;

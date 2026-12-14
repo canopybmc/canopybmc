@@ -10,7 +10,7 @@
 namespace chif::net
 {
 
-// Magic value for v3 config layout
+/** @brief Magic value for the v3 config layout. */
 inline constexpr uint32_t cfgMagic = 0x439cd202;
 inline constexpr uint32_t cfgVersion = 3;
 inline constexpr uint32_t setIpv4Enabled = 0x80;
@@ -22,9 +22,13 @@ inline constexpr uint32_t dhcpEnabled = (1U << 0);
 inline constexpr uint32_t dhcpStatIpAddr = (1U << 0);
 inline constexpr uint32_t nicSettingsDefault = (1U << 0) | (1U << 1);
 
-// v6options bits (HPE: "1 IPv6 enabled, 2 IPv4 enabled")
+/** @name v6options bits
+ *  HPE: "1 IPv6 enabled, 2 IPv4 enabled".
+ *  @{
+ */
 inline constexpr uint32_t v6OptIpv6Enabled = (1U << 0);
 inline constexpr uint32_t v6OptIpv4Enabled = (1U << 1);
+/** @} */
 
 inline constexpr uint32_t dhcpv6Stateful = (1U << 0);
 inline constexpr uint32_t dhcpv6Stateless = (1U << 1);
@@ -43,19 +47,25 @@ inline constexpr uint8_t postDispBoth = 2;
 inline constexpr uint8_t postDispHidden = 3;
 inline constexpr uint8_t postDispDisabled = 4;
 
-// Payload sizes of the replies, error code included.
-inline constexpr size_t ipv4ConfigSize = 4 + 2048; // pkt_8006
-inline constexpr size_t nicConfigSize = 276;       // pkt_8063
-inline constexpr size_t ipv6ConfigSize = 504;      // pkt_8120
+/** @name Payload sizes of the replies, error code included
+ *  @{
+ */
+inline constexpr size_t ipv4ConfigSize = 4 + 2048; ///< pkt_8006
+inline constexpr size_t nicConfigSize = 276;       ///< pkt_8063
+inline constexpr size_t ipv6ConfigSize = 504;      ///< pkt_8120
+/** @} */
 
-// SMIF 0x0006: the v3 interface configuration (iod_cfg) of the BMC NIC.
-// Encode as little-endian u32 of their numeric value
+/** @brief Encodes the reply to SMIF 0x0006, the v3 interface configuration
+ *         (iod_cfg) of the BMC NIC.
+ *
+ *  IPv4 addresses are encoded as little-endian u32 of their numeric value.
+ */
 void encodeIpv4Config(const NetworkConfig& net, wire::ByteWriter& w);
 
-// SMIF 0x0063: the legacy NIC configuration.
+/** @brief Encodes the reply to SMIF 0x0063, the legacy NIC configuration. */
 void encodeNicConfig(const NetworkConfig& net, wire::ByteWriter& w);
 
-// SMIF 0x0120: the IPv6 configuration.
+/** @brief Encodes the reply to SMIF 0x0120, the IPv6 configuration. */
 void encodeIpv6Config(const NetworkConfig& net, wire::ByteWriter& w);
 
 } // namespace chif::net

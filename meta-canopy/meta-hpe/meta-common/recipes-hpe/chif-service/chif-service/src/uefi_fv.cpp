@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 9elements GmbH
 
-// Minimal UEFI firmware volume parser. Scans a flash image for FFS2
-// firmware volumes and extracts file payloads by GUID. Only handles
-// the subset of UEFI PI structures needed for PlatDef extraction.
+/** @file
+ *  @brief Minimal UEFI firmware volume parser.
+ *
+ *  Scans a flash image for FFS2 firmware volumes and extracts file payloads
+ *  by GUID. Only handles the subset of UEFI PI structures needed for PlatDef
+ *  extraction.
+ */
 
 #include "uefi_fv.hpp"
 
@@ -27,12 +31,14 @@ namespace
 {
 
 constexpr uint64_t fvAlignment = 0x10000;
-constexpr uint32_t fvhSignature = 0x4856465F; // '_FVH'
+constexpr uint32_t fvhSignature = 0x4856465F; ///< '_FVH'
 constexpr uint8_t fileTypeFreeform = 0x02;
 constexpr uint8_t ffsAttribLargeFile = 0x01;
 constexpr uint8_t sectionRaw = 0x19;
 constexpr uint8_t sectionGuidDefined = 0x02;
-// Common section header and the section definition GUID
+/** @brief Size of the common section header and the section definition
+ *         GUID.
+ */
 constexpr uint32_t guidSectionHeaderSize = 20;
 
 constexpr EfiGuid ffs2Guid = {0x8C8CE578,
@@ -46,7 +52,7 @@ constexpr EfiGuid allOnesGuid = {
     0xFFFF,
     {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}};
 
-// EFI_FIRMWARE_VOLUME_HEADER but without the block map
+/** @brief EFI_FIRMWARE_VOLUME_HEADER without the block map. */
 struct FvHeader
 {
     static constexpr size_t wireSize = 56;
@@ -72,7 +78,7 @@ struct FvHeader
     }
 };
 
-// EFI_FIRMWARE_VOLUME_EXT_HEADER
+/** @brief EFI_FIRMWARE_VOLUME_EXT_HEADER. */
 struct FvExtHeader
 {
     static constexpr size_t wireSize = 20;
@@ -89,7 +95,7 @@ struct FvExtHeader
     }
 };
 
-// EFI_FFS_FILE_HEADER
+/** @brief EFI_FFS_FILE_HEADER. */
 struct FfsFileHeader
 {
     static constexpr size_t wireSize = 24;
@@ -97,7 +103,7 @@ struct FfsFileHeader
     EfiGuid name;
     uint8_t type = 0;
     uint8_t attributes = 0;
-    uint32_t size = 0; // 24 bits on the wire
+    uint32_t size = 0; ///< 24 bits on the wire.
 
     static FfsFileHeader decode(wire::ByteReader& reader)
     {
@@ -177,7 +183,14 @@ std::optional<Payload> filePayload(const FlashReader& rom, uint64_t offset,
     return p;
 }
 
-// Walks the files of a firmware volume. Returns the payload of fileGuid.
+/** @brief Walks the files of a firmware volume.
+ *
+ *  @param[in] fileOffset - Offset of the first file.
+ *  @param[in] fvEnd - End offset of the firmware volume.
+ *
+ *  @return The payload of fileGuid, or std::nullopt if it is not found or
+ *          cannot be read.
+ */
 std::optional<std::vector<uint8_t>> findFile(
     const FlashReader& rom, uint64_t fileOffset, uint64_t fvEnd,
     const EfiGuid& fileGuid)

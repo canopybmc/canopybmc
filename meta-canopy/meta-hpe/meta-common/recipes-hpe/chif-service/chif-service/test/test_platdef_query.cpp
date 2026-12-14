@@ -52,7 +52,8 @@ struct Query
     uint16_t recordId = 0;
     uint32_t timestamp = 0;
     uint16_t count = 0;
-    std::vector<std::array<uint16_t, 3>> entries; // {record ID, offset, length}
+    /** @brief Entries as {record ID, offset, length}. */
+    std::vector<std::array<uint16_t, 3>> entries;
 
     void add(uint16_t id, uint16_t off, uint16_t len)
     {
@@ -61,7 +62,7 @@ struct Query
     }
 };
 
-// Reply payload accessors
+/** @brief Reply payload accessors. */
 struct Reply
 {
     std::vector<uint8_t> b;

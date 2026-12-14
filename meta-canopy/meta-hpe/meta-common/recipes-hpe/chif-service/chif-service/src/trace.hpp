@@ -12,14 +12,18 @@
 namespace chif
 {
 
-// Formats up to maxBytes of data as hex, 16 bytes per line with offsets.
-// Longer data is cut off with a note of how much was left out.
+/** @brief Formats up to maxBytes of data as hex, 16 bytes per line with
+ *         offsets.
+ *
+ *  Longer data is cut off with a note of how much was left out.
+ */
 std::string hexdump(std::span<const uint8_t> data, size_t maxBytes = 128);
 
-// Per-command packet statistics and an optional packet trace.
-//
-// The trace logs every request and reply with a hexdump at debug level.
-// It is off by default, since the host sends many packets.
+/** @brief Per-command packet statistics and an optional packet trace.
+ *
+ *  The trace logs every request and reply with a hexdump at debug level. It
+ *  is off by default, since the host sends many packets.
+ */
 class PacketStats
 {
   public:
@@ -44,7 +48,7 @@ class PacketStats
     void replied(const Header& req, std::span<const uint8_t> reply);
     void dropped(const Header& req, Error reason);
 
-    // Logs the counters of every command seen so far.
+    /** @brief Logs the counters of every command seen so far. */
     void dump() const;
 
     const Counters* find(uint8_t serviceId, uint16_t command) const;
@@ -56,7 +60,9 @@ class PacketStats
     }
 
     bool traceEnabled = false;
-    // Ordered, so dump() lists the commands sorted by service and command.
+    /** @brief Ordered, so dump() lists the commands sorted by service and
+     *         command.
+     */
     std::map<uint32_t, Counters> counters;
 };
 

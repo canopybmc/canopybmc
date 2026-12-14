@@ -29,17 +29,27 @@ class ChifDaemon
     ChifDaemon& operator=(ChifDaemon&&) = delete;
     ~ChifDaemon();
 
-    // Registers a service handler, replacing any prior handler for the
-    // same service ID.
+    /** @brief Registers a service handler.
+     *
+     *  Replaces any prior handler for the same service ID.
+     */
     void registerHandler(std::unique_ptr<ServiceHandler> handler);
 
-    // Handles one request packet. Returns the reply to send, which stays
-    // valid until the next call, or nullopt if there is none.
+    /** @brief Handles one request packet.
+     *
+     *  @param[in] request - The request packet.
+     *
+     *  @return The reply to send, which stays valid until the next call, or
+     *          std::nullopt if there is none.
+     */
     std::optional<std::span<const uint8_t>> process(
         std::span<const uint8_t> request);
 
-    // Reads one packet from the channel, handles it and sends the reply.
-    // Returns false if no packet was pending.
+    /** @brief Reads one packet from the channel, handles it and sends the
+     *         reply.
+     *
+     *  @return false if no packet was pending.
+     */
     bool pump();
 
     PacketStats& stats() noexcept
@@ -47,7 +57,7 @@ class ChifDaemon
         return packetStats;
     }
 
-    // Runs the packet loop on the given event loop until it exits.
+    /** @brief Runs the packet loop on the given event loop until it exits. */
     void run(sd_event* event);
 
   private:

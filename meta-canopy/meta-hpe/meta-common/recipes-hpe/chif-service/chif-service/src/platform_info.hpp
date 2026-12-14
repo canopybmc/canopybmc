@@ -13,21 +13,26 @@ namespace chif
 
 struct PlatformInfo
 {
-    // CPLD server ID ("hpe,server-id"), which selects the PlatDef bundle
+    /** @brief CPLD server ID from "hpe,server-id", which selects the PlatDef
+     *         bundle.
+     */
     std::optional<uint16_t> serverId;
-    // System serial number ("serial-number")
+    /** @brief System serial number from "serial-number". */
     std::string serial;
-    // Model name ("model"), e.g. "HPE ProLiant DL365 Gen11"
+    /** @brief Model name from "model", e.g. "HPE ProLiant DL365 Gen11". */
     std::string model;
 
-    // The short product ID the BIOS expects, e.g. "DL365G11".
+    /** @brief Returns the short product ID the BIOS expects.
+     *
+     *  @return The short product ID, e.g. "DL365G11", or "UNKNOWN".
+     */
     std::string productId() const;
 
     static PlatformInfo read(
         const std::filesystem::path& root = "/proc/device-tree");
 };
 
-// Maps "HPE ProLiant DL365 Gen11" to "DL365G11".
+/** @brief Maps "HPE ProLiant DL365 Gen11" to "DL365G11". */
 std::string shortProductId(std::string_view model);
 
 } // namespace chif

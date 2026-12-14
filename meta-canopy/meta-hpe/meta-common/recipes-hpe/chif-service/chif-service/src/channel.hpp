@@ -16,8 +16,10 @@
 namespace chif
 {
 
-// Packet channel to the host. Each read returns one whole packet, each
-// write sends one.
+/** @brief Packet channel to the host.
+ *
+ *  Each read returns one whole packet, each write sends one.
+ */
 class Channel
 {
   public:
@@ -28,8 +30,12 @@ class Channel
     Channel& operator=(Channel&&) = delete;
     virtual ~Channel() = default;
 
-    // Returns the packet size. std::errc::resource_unavailable_try_again
-    // means no packet is pending.
+    /** @brief Reads one packet.
+     *
+     *  @return The packet size, or the error.
+     *          std::errc::resource_unavailable_try_again means no packet is
+     *          pending.
+     */
     virtual std::expected<size_t, std::error_code> read(
         std::span<uint8_t> buf) = 0;
     virtual std::expected<void, std::error_code> write(
@@ -41,7 +47,7 @@ class Channel
     }
 };
 
-// A /dev/chifNN device
+/** @brief A /dev/chifNN device. */
 class DeviceChannel final : public Channel
 {
     struct Key

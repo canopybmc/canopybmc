@@ -11,8 +11,11 @@
 namespace chif::test
 {
 
-// In-memory channel for unit testing. Packets are queued for reading,
-// and written packets are captured for inspection.
+/** @brief In-memory channel for unit testing.
+ *
+ *  Packets are queued for reading, and written packets are captured for
+ *  inspection.
+ */
 class MockChannel : public Channel
 {
   public:

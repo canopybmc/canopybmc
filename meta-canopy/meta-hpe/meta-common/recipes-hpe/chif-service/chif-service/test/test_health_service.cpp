@@ -17,8 +17,11 @@ using namespace chif;
 class HealthServiceTest : public ::testing::Test
 {
   protected:
-    // Health requests have header command 0 and the type in the first
-    // payload byte.
+    /** @brief Builds a health request.
+     *
+     *  Health requests have header command 0 and the type in the first
+     *  payload byte.
+     */
     static std::vector<uint8_t> makeRequest(std::span<const uint8_t> payload,
                                             uint16_t seq = 7)
     {

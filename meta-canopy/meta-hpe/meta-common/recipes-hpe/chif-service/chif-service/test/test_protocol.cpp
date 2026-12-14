@@ -92,8 +92,10 @@ TEST(Protocol, ReplyOverflowIsAnError)
     EXPECT_EQ(size.error(), Error::replyOverflow);
 }
 
-// Echoes the payload back with the standard reply header, and drops
-// command 0xdead.
+/** @brief Echoes the payload back with the standard reply header.
+ *
+ *  Drops command 0xdead.
+ */
 class EchoService : public ServiceHandler
 {
   public:
