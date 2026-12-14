@@ -53,6 +53,7 @@ chif_core = static_library(
     'src/boot_service.cpp',
     'src/channel.cpp',
     'src/chif_daemon.cpp',
+    'src/dbus.cpp',
     'src/ev_storage.cpp',
     'src/flash.cpp',
     'src/health_service.cpp',

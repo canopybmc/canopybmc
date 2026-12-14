@@ -6,8 +6,6 @@
 #include "protocol.hpp"
 #include "trace.hpp"
 
-#include <systemd/sd-event.h>
-
 #include <phosphor-logging/lg2.hpp>
 
 #include <algorithm>
@@ -24,11 +22,6 @@ namespace chif
 ChifDaemon::ChifDaemon(std::unique_ptr<Channel> channel) :
     channel(std::move(channel))
 {}
-
-ChifDaemon::~ChifDaemon()
-{
-    sd_event_source_disable_unref(ioSource);
-}
 
 void ChifDaemon::registerHandler(std::unique_ptr<ServiceHandler> handler)
 {
@@ -105,36 +98,6 @@ bool ChifDaemon::pump()
         lg2::error("CHIF TX failed: {ERR}", "ERR", sent.error().message());
     }
     return true;
-}
-
-void ChifDaemon::run(sd_event* event)
-{
-    const int fd = channel->pollFd();
-    if (fd < 0)
-    {
-        lg2::error("CHIF channel is not pollable! Cannot continue");
-        return;
-    }
-
-    if (int r = sd_event_add_io(event, &ioSource, fd, EPOLLIN,
-                                &ChifDaemon::onChannelIo, this);
-        r < 0)
-    {
-        lg2::error("Failed to register CHIF io source: {ERR}", "ERR",
-                   std::generic_category().message(-r));
-        return;
-    }
-
-    lg2::info("CHIF daemon starting");
-    sd_event_loop(event);
-    lg2::info("CHIF daemon stopped");
-}
-
-int ChifDaemon::onChannelIo(sd_event_source* /*source*/, int /*fd*/,
-                            uint32_t /*revents*/, void* userdata)
-{
-    static_cast<ChifDaemon*>(userdata)->pump();
-    return 0;
 }
 
 } // namespace chif

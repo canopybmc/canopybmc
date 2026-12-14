@@ -6,8 +6,6 @@
 #include "protocol.hpp"
 #include "trace.hpp"
 
-#include <systemd/sd-event.h>
-
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -27,7 +25,7 @@ class ChifDaemon
     ChifDaemon& operator=(const ChifDaemon&) = delete;
     ChifDaemon(ChifDaemon&&) = delete;
     ChifDaemon& operator=(ChifDaemon&&) = delete;
-    ~ChifDaemon();
+    ~ChifDaemon() = default;
 
     /** @brief Registers a service handler.
      *
@@ -57,18 +55,11 @@ class ChifDaemon
         return packetStats;
     }
 
-    /** @brief Runs the packet loop on the given event loop until it exits. */
-    void run(sd_event* event);
-
   private:
-    static int onChannelIo(sd_event_source* source, int fd, uint32_t revents,
-                           void* userdata);
-
     ServiceHandler* findHandler(uint8_t serviceId) const;
 
     std::unique_ptr<Channel> channel;
     std::vector<std::unique_ptr<ServiceHandler>> handlers;
-    sd_event_source* ioSource = nullptr;
     PacketStats packetStats;
 
     std::array<uint8_t, maxPacketSize> rx{};

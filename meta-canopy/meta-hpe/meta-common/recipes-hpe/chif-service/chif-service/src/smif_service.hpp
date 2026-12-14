@@ -3,10 +3,9 @@
 #pragma once
 
 #include "ev_storage.hpp"
+#include "net_config.hpp"
 #include "platform_info.hpp"
 #include "protocol.hpp"
-
-#include <sdbusplus/bus.hpp>
 
 #include <cstdint>
 #include <set>
@@ -132,9 +131,14 @@ inline constexpr uint16_t smifCmdPlatDefV2End = 0x0207;
 class SmifService : public ServiceHandler
 {
   public:
+    /** @brief Constructs the SMIF service.
+     *
+     *  @param[in] evStorage - The EV store the EV commands work on.
+     *  @param[in] platform - The platform identity reported to the host.
+     *  @param[in] network - The source of the BMC network configuration.
+     */
     SmifService(EvStorage& evStorage, const PlatformInfo& platform,
-                sdbusplus::bus_t* bus = nullptr,
-                std::string netInterface = "eth0");
+                const NetworkProvider& network);
 
     HandlerResult handle(const Request& req, std::span<uint8_t> reply) override;
 
@@ -199,10 +203,9 @@ class SmifService : public ServiceHandler
     /** @} */
 
     EvStorage& evStorage;
-    sdbusplus::bus_t* bus;
+    const NetworkProvider& network;
     std::unordered_map<uint8_t, int> segmentToBus;
     std::vector<uint8_t> platDef;
-    std::string netInterface;
     std::string boardSerial;
     std::string productId;
     /** @brief Commands without a handler that were warned about already. */

@@ -15,8 +15,8 @@
 namespace chif
 {
 
-RomService::RomService(SmbiosWriter& writer, MdrBridge* mdrBridge) :
-    writer(writer), mdrBridge(mdrBridge)
+RomService::RomService(SmbiosWriter& writer, SmbiosConsumer& consumer) :
+    writer(writer), consumer(consumer)
 {}
 
 HandlerResult RomService::handle(const Request& req, std::span<uint8_t> reply)
@@ -60,10 +60,7 @@ void RomService::handleEnd()
         return;
     }
 
-    if (mdrBridge != nullptr)
-    {
-        mdrBridge->synchronize();
-    }
+    consumer.smbiosUpdated();
 }
 
 } // namespace chif
