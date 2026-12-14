@@ -40,10 +40,10 @@ Upstream-Status: Pending
 
 Signed-off-by: Pedro Maione <pedro.maione@9elements.com>
 ---
- drivers/misc/amd-sbi/rmi-core.c  | 349 ++++++++++++++++++++-----------
+ drivers/misc/amd-sbi/rmi-core.c  | 326 ++++++++++++++++++++-----------
  drivers/misc/amd-sbi/rmi-hwmon.c |  18 +-
  drivers/misc/amd-sbi/rmi-i2c.c   | 107 ++++++++--
- 3 files changed, 331 insertions(+), 143 deletions(-)
+ 3 files changed, 322 insertions(+), 129 deletions(-)
 
 diff --git a/drivers/misc/amd-sbi/rmi-core.c b/drivers/misc/amd-sbi/rmi-core.c
 index 3dec2fc00124..86b58a0d1dec 100644
@@ -539,7 +539,7 @@ index 3dec2fc00124..86b58a0d1dec 100644
  	switch (cmd) {
  	case SBRMI_IOCTL_MBOX_CMD:
  		return apml_mailbox_xfer(data, argp);
-@@ -459,26 +565,21 @@ static long sbrmi_ioctl(struct file *fp, unsigned int cmd, unsigned long arg)
+@@ -459,9 +565,9 @@ static long sbrmi_ioctl(struct file *fp, unsigned int cmd, unsigned long arg)
  }
  
  static const struct file_operations sbrmi_fops = {
@@ -551,33 +551,7 @@ index 3dec2fc00124..86b58a0d1dec 100644
 +	.compat_ioctl = compat_ptr_ioctl,
  };
  
--int create_misc_rmi_device(struct sbrmi_data *data,
--			   struct device *dev)
-+int create_misc_rmi_device(struct sbrmi_data *data, struct device *dev)
- {
--	data->sbrmi_misc_dev.name	= devm_kasprintf(dev,
--							 GFP_KERNEL,
--							 "sbrmi-%x",
--							 data->dev_static_addr);
--	data->sbrmi_misc_dev.minor	= MISC_DYNAMIC_MINOR;
--	data->sbrmi_misc_dev.fops	= &sbrmi_fops;
--	data->sbrmi_misc_dev.parent	= dev;
--	data->sbrmi_misc_dev.nodename	= devm_kasprintf(dev,
--							 GFP_KERNEL,
--							 "sbrmi-%x",
--							 data->dev_static_addr);
--	data->sbrmi_misc_dev.mode	= 0600;
-+	data->sbrmi_misc_dev.name = devm_kasprintf(dev, GFP_KERNEL, "sbrmi-%x",
-+						   data->dev_static_addr);
-+	data->sbrmi_misc_dev.minor = MISC_DYNAMIC_MINOR;
-+	data->sbrmi_misc_dev.fops = &sbrmi_fops;
-+	data->sbrmi_misc_dev.parent = dev;
-+	data->sbrmi_misc_dev.nodename = devm_kasprintf(
-+		dev, GFP_KERNEL, "sbrmi-%x", data->dev_static_addr);
-+	data->sbrmi_misc_dev.mode = 0600;
- 
- 	return misc_register(&data->sbrmi_misc_dev);
- }
+ int create_misc_rmi_device(struct sbrmi_data *data,
 diff --git a/drivers/misc/amd-sbi/rmi-hwmon.c b/drivers/misc/amd-sbi/rmi-hwmon.c
 index f4f015605daa..bef39b5a356a 100644
 --- a/drivers/misc/amd-sbi/rmi-hwmon.c
