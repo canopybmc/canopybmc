@@ -64,6 +64,8 @@ stages:
           get: dcmi/power/current
           expect: exists
 
+      # A refused request also accepts FFh: IPMI 2.0 section 5.3 lets a BMC
+      # answer FFh when it has no more specific code.
       - cmd: ipmi
         name: DCMI capabilities reject a short request
         transport: *local
@@ -71,4 +73,4 @@ stages:
         parameters:
           lan: *lan
           raw: 0x2c 0x01 0xdc
-          expect: {completion: 0xc7}
+          expect: {completion: [0xc7, 0xff]}

@@ -64,6 +64,8 @@ stages:
           get: sel/overflow
           expect: {eq: false}
 
+      # A refused request also accepts FFh: IPMI 2.0 section 5.3 lets a BMC
+      # answer FFh when it has no more specific code.
       - cmd: ipmi
         name: SEL info rejects an extra byte
         transport: *local
@@ -71,7 +73,7 @@ stages:
         parameters:
           lan: *lan
           raw: 0x0a 0x40 0x00
-          expect: {completion: 0xc7}
+          expect: {completion: [0xc7, 0xff]}
 
       - cmd: ipmi
         name: Get SEL Time rejects an extra byte
@@ -80,7 +82,7 @@ stages:
         parameters:
           lan: *lan
           raw: 0x0a 0x48 0x01
-          expect: {completion: 0xc7}
+          expect: {completion: [0xc7, 0xff]}
 
       # The bytes spell CLR, the request the specification defines; the stale
       # reservation ID 0 keeps the SEL intact.

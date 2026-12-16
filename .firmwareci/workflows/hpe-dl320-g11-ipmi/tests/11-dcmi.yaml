@@ -50,13 +50,15 @@ defaults:
         lan: *lan
         raw: 0x2c 0x05 0xdc 0x00 0x00 0x00
         expect: {completion: 0x00}
+    # A refused request also accepts FFh: IPMI 2.0 section 5.3 lets a BMC
+    # answer FFh when it has no more specific code.
     - cmd: ipmi
       name: No power limit is active again
       transport: *local
       parameters:
         lan: *lan
         raw: 0x2c 0x03 0xdc 0x00 0x00
-        expect: {completion: 0x80}
+        expect: {completion: [0x80, 0xff]}
 
 stages:
   - name: Save DCMI Settings
@@ -83,7 +85,7 @@ stages:
         parameters:
           lan: *lan
           raw: 0x2c 0x03 0xdc 0x00 0x00
-          expect: {completion: 0x80}
+          expect: {completion: [0x80, 0xff]}
 
   - name: DCMI Capability and Management Info
     on-failure: continue

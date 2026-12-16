@@ -110,6 +110,8 @@ stages:
           get: watchdog/running
           expect: {eq: false}
 
+      # A refused request also accepts FFh: IPMI 2.0 section 5.3 lets a BMC
+      # answer FFh when it has no more specific code.
       - cmd: ipmi
         name: Get Watchdog rejects an extra byte
         transport: *local
@@ -117,4 +119,4 @@ stages:
         parameters:
           lan: *lan
           raw: 0x06 0x25 0x00
-          expect: {completion: 0xc7}
+          expect: {completion: [0xc7, 0xff]}
