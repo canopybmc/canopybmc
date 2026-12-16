@@ -1,0 +1,154 @@
+name: IPMI while the BMC starts up
+description: >-
+  After an AC power cut, IPMI over LAN answers within the board's limit from
+  the AC power-on, and then answers Get Device ID and Get Chassis Status every
+  time for two minutes while the BMC finishes its boot, which is a new boot.
+  AC power is switched through dutctl.
+
+defaults:
+  local: &local
+    proto: local
+  lan: &lan
+    host: "[[attributes.BMC]]"
+    port: "[[attributes.IPMIPort]]"
+    user: "[[attributes.BMCUser]]"
+    password: "[[attributes.BMCPassword]]"
+    cipher: 17
+  bmc: &bmc
+    proto: ssh
+    options:
+      host: "[[attributes.BMC]]"
+      port: "[[attributes.SSHPort]]"
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+
+  # FirmwareCI has no loops: every poll is one line per step that takes these
+  # steps and adds its name. A poll has no retry, so one missed answer fails.
+  device-poll: &device-poll
+    cmd: ipmi
+    transport: *local
+    options: {on-failure: continue}
+    parameters:
+      lan: *lan
+      get: device/ipmi-version
+      expect: {eq: "2.0"}
+  chassis-poll: &chassis-poll
+    cmd: ipmi
+    transport: *local
+    options: {on-failure: continue}
+    parameters:
+      lan: *lan
+      get: chassis/power
+      expect: {matches: "^(on|off)$"}
+  pause: &pause
+    cmd: sleep
+    parameters:
+      duration: 15s
+
+stages:
+  - name: IPMI while the BMC starts up
+    steps:
+      - cmd: ipmi
+        name: IPMI answers
+        transport: *local
+        parameters:
+          lan: *lan
+          get: device/ipmi-version
+          retry: {timeout: 10m, interval: 10s}
+          expect: {eq: "2.0"}
+
+      # /run is a tmpfs: the marker is gone only if the BMC lost power. SSH
+      # can come up after IPMI.
+      - cmd: shell
+        name: Mark the running BMC boot
+        transport: *bmc
+        parameters:
+          command: touch /run/ts-ipmi-startup
+          retry: {timeout: 5m, interval: 10s}
+
+      - cmd: dutctl
+        name: AC power off
+        parameters:
+          agent: "[[attributes.Agent]]"
+          device: "[[attributes.Device]]"
+          command: "[[attributes.ACPower]]"
+          args: ["off"]
+
+      # Gives the power supplies time to drain, so the BMC really loses power.
+      - cmd: sleep
+        name: The board loses AC power
+        parameters:
+          duration: 20s
+
+      - cmd: dutctl
+        name: AC power on
+        parameters:
+          agent: "[[attributes.Agent]]"
+          device: "[[attributes.Device]]"
+          command: "[[attributes.ACPower]]"
+          args: ["on"]
+
+      - cmd: shell
+        name: Remember the time of the AC power-on
+        transport: *local
+        parameters:
+          command: date +%s
+          variable: AC_ON
+          expect:
+            - regex: '^[0-9]+$'
+
+      # FirmwareCI takes no attribute as a retry timeout, so the step waits up
+      # to 10 min and the next step compares the time with the limit.
+      - cmd: ipmi
+        name: IPMI answers after the AC power-on
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: device/ipmi-version
+          retry: {timeout: 10m, interval: 2s}
+          expect: {eq: "2.0"}
+
+      - cmd: shell
+        name: IPMI answered within the IPMI limit
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          command: >-
+            s=$(( $(date +%s) - {{ AC_ON }} )); echo "$s s after the AC power-on, limit [[attributes.Readiness.IPMI]] s";
+            test "$s" -le "[[attributes.Readiness.IPMI]]"
+
+      - {<<: *device-poll, name: Get Device ID answers (poll 1)}
+      - {<<: *chassis-poll, name: Get Chassis Status answers (poll 1)}
+      - {<<: *pause, name: Pause after poll 1}
+      - {<<: *device-poll, name: Get Device ID answers (poll 2)}
+      - {<<: *chassis-poll, name: Get Chassis Status answers (poll 2)}
+      - {<<: *pause, name: Pause after poll 2}
+      - {<<: *device-poll, name: Get Device ID answers (poll 3)}
+      - {<<: *chassis-poll, name: Get Chassis Status answers (poll 3)}
+      - {<<: *pause, name: Pause after poll 3}
+      - {<<: *device-poll, name: Get Device ID answers (poll 4)}
+      - {<<: *chassis-poll, name: Get Chassis Status answers (poll 4)}
+      - {<<: *pause, name: Pause after poll 4}
+      - {<<: *device-poll, name: Get Device ID answers (poll 5)}
+      - {<<: *chassis-poll, name: Get Chassis Status answers (poll 5)}
+      - {<<: *pause, name: Pause after poll 5}
+      - {<<: *device-poll, name: Get Device ID answers (poll 6)}
+      - {<<: *chassis-poll, name: Get Chassis Status answers (poll 6)}
+      - {<<: *pause, name: Pause after poll 6}
+      - {<<: *device-poll, name: Get Device ID answers (poll 7)}
+      - {<<: *chassis-poll, name: Get Chassis Status answers (poll 7)}
+      - {<<: *pause, name: Pause after poll 7}
+      - {<<: *device-poll, name: Get Device ID answers (poll 8)}
+      - {<<: *chassis-poll, name: Get Chassis Status answers (poll 8)}
+
+      # Last, so the polls follow IPMI at once. test exits 1 when the marker
+      # is gone; SSH can come up after IPMI.
+      - cmd: shell
+        name: The BMC booted anew after the AC cut
+        transport: *bmc
+        options: {on-failure: continue}
+        parameters:
+          command: test -e /run/ts-ipmi-startup
+          exit: 1
+          retry: {timeout: 5m, interval: 10s}
