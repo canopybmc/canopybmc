@@ -1,0 +1,171 @@
+name: BMC readiness after an AC cut
+description: >-
+  After an AC power cut, the BMC boots anew, and an SSH login works and the
+  Redfish service answers, each within the board's limit from the AC
+  power-on. AC power is switched through dutctl. The IPMI startup has its own
+  test in the ipmi suite.
+
+defaults:
+  local: &local
+    proto: local
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+  bmc: &bmc
+    proto: ssh
+    options:
+      host: "[[attributes.BMC]]"
+      port: "[[attributes.SSHPort]]"
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+  bmc-quick: &bmc-quick
+    proto: ssh
+    options:
+      host: "[[attributes.BMC]]"
+      port: "[[attributes.SSHPort]]"
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+      # A short timeout for each attempt keeps the measured time exact.
+      timeout: 3s
+
+stages:
+  - name: BMC readiness after an AC cut
+    steps:
+      # Waits on Redfish itself: an open port does not mean that the BMC is up.
+      - cmd: redfish
+        name: Redfish service answers
+        transport: *local
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 10m}
+            rules:
+              - {path: /redfish/v1, collection: Managers, op: ge, value: "1"}
+
+      # /run is a tmpfs: the marker is gone only if the BMC lost power.
+      - cmd: shell
+        name: Mark the running BMC boot
+        transport: *bmc
+        parameters:
+          command: touch /run/ts-ac-readiness
+
+      - cmd: dutctl
+        name: AC power off
+        parameters:
+          agent: "[[attributes.Agent]]"
+          device: "[[attributes.Device]]"
+          command: "[[attributes.ACPower]]"
+          args: ["off"]
+
+      # Gives the power supplies time to drain, so the BMC really loses power.
+      - cmd: sleep
+        name: The board loses AC power
+        parameters:
+          duration: 20s
+
+      - cmd: dutctl
+        name: AC power on
+        parameters:
+          agent: "[[attributes.Agent]]"
+          device: "[[attributes.Device]]"
+          command: "[[attributes.ACPower]]"
+          args: ["on"]
+
+      - cmd: shell
+        name: Remember the time of the AC power-on
+        transport: *local
+        parameters:
+          command: date +%s
+          variable: AC_ON
+          expect:
+            - regex: '^[0-9]+$'
+
+      # FirmwareCI takes no attribute as a retry timeout, so the steps wait up
+      # to 10 min and the next step compares the time with the limit. Redfish
+      # is probed after the SSH login, so a late login also fails the Redfish
+      # limit. Prints the BMC uptime at the first login.
+      - cmd: shell
+        name: An SSH login works after the AC power-on
+        transport: *bmc-quick
+        options: {on-failure: continue}
+        parameters:
+          command: cut -d' ' -f1 /proc/uptime
+          retry: {timeout: 10m, interval: 2s}
+          expect:
+            - regex: '^[0-9]+\.[0-9]+$'
+
+      - cmd: shell
+        name: The SSH login worked within the SSH limit
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          command: >-
+            s=$(( $(date +%s) - {{ AC_ON }} )); echo "$s s after the AC power-on, limit [[attributes.Readiness.SSH]] s";
+            test "$s" -le "[[attributes.Readiness.SSH]]"
+
+      # test exits 1 when the marker is gone.
+      - cmd: shell
+        name: The BMC booted anew after the AC cut
+        transport: *bmc
+        options: {on-failure: continue}
+        parameters:
+          command: test -e /run/ts-ac-readiness
+          exit: 1
+
+      - cmd: redfish
+        name: Redfish answers after the AC power-on
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 10m, interval: 2s}
+            rules:
+              - {path: "[[attributes.RedfishManager]]", prop: Id, op: exists}
+
+      - cmd: shell
+        name: Redfish answered within the Redfish limit
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          command: >-
+            s=$(( $(date +%s) - {{ AC_ON }} )); echo "$s s after the AC power-on, limit [[attributes.Readiness.Redfish]] s";
+            test "$s" -le "[[attributes.Readiness.Redfish]]"
+  - name: BMC collection on failure
+    on-failure: continue
+    run-condition: failure
+    steps:
+      - cmd: redfish
+        name: Collect a BMC dump
+        transport: *local
+        options:
+          timeout: 15m
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishManager]]/LogServices/Dump/Actions/LogService.CollectDiagnosticData"
+            body: { DiagnosticDataType: Manager }
+            status: [200, 202]
+            task: { wait: 10m, interval: 5s }
+
+      - cmd: shell
+        name: Upload the newest BMC dump to the firmware team
+        transport: *local
+        options:
+          timeout: 10m
+        parameters:
+          command: |
+            b=https://[[attributes.BMC]]:[[attributes.RedfishPort]]
+            e=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b[[attributes.RedfishManager]]/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
+            curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
+          expect:
+            - regex: '"uuid":"[0-9a-f-]{36}"'

@@ -1,8 +1,10 @@
 name: IPMI AC restore policy
 description: >-
   The host follows the power restore policy after AC power returns: with
-  always-off it stays off, with always-on it powers on. AC power is switched
-  through dutctl. The policy from before is set again at the end.
+  always-off it stays off, with always-on it powers on, and with previous it
+  returns to the state it had before the cut, on and off. Each policy is still
+  set after the cut. AC power is switched through dutctl. The policy from
+  before is set again at the end.
 
 defaults:
   local: &local
@@ -13,6 +15,66 @@ defaults:
     user: "[[attributes.BMCUser]]"
     password: "[[attributes.BMCPassword]]"
     cipher: 17
+
+  # FirmwareCI has no loops: every AC cut is one line per step that takes
+  # these steps and adds its name.
+  ac-off: &ac-off
+    cmd: dutctl
+    parameters:
+      agent: "[[attributes.Agent]]"
+      device: "[[attributes.Device]]"
+      command: "[[attributes.ACPower]]"
+      args: ["off"]
+  # Gives the power supplies time to drain, so the next power-on is a real AC
+  # power-on.
+  ac-drain: &ac-drain
+    cmd: sleep
+    parameters:
+      duration: 20s
+  ac-on: &ac-on
+    cmd: dutctl
+    parameters:
+      agent: "[[attributes.Agent]]"
+      device: "[[attributes.Device]]"
+      command: "[[attributes.ACPower]]"
+      args: ["on"]
+  ipmi-up: &ipmi-up
+    cmd: ipmi
+    transport: *local
+    parameters:
+      lan: *lan
+      get: device/ipmi-version
+      retry: {timeout: 15m, interval: 10s}
+      expect: {eq: "2.0"}
+  # The BMC applies the policy some time after IPMI answers. A host that must
+  # stay off gets this time to show that it does.
+  policy-time: &policy-time
+    cmd: sleep
+    parameters:
+      duration: 2m
+  host-stays-off: &host-stays-off
+    cmd: ipmi
+    transport: *local
+    options: {on-failure: continue}
+    parameters:
+      lan: *lan
+      get: chassis/power
+      expect: {eq: "off"}
+  host-powers-on: &host-powers-on
+    cmd: ipmi
+    transport: *local
+    options: {on-failure: continue}
+    parameters:
+      lan: *lan
+      get: chassis/power
+      retry: {timeout: 5m, interval: 10s}
+      expect: {eq: "on"}
+  # Power control can store a new host state some seconds after the change;
+  # x86-power-control waits 7 s.
+  state-stored: &state-stored
+    cmd: sleep
+    parameters:
+      duration: 15s
 
 stages:
   - name: IPMI AC restore policy
@@ -36,6 +98,26 @@ stages:
           expect: {matches: "^(always-off|previous|always-on)$"}
           variable: POLICY
 
+      # With the host on before the cut, a cut that does not happen fails the
+      # always-off check.
+      - cmd: ipmi
+        name: The host is powered on before the first cut
+        transport: *local
+        parameters:
+          lan: *lan
+          set: chassis/power
+          value: "on"
+          expect: {completion: 0}
+
+      - cmd: ipmi
+        name: The host is on before the first cut
+        transport: *local
+        parameters:
+          lan: *lan
+          get: chassis/power
+          retry: {timeout: 5m, interval: 10s}
+          expect: {eq: "on"}
+
       - cmd: ipmi
         name: The policy is set to always-off
         transport: *local
@@ -45,51 +127,22 @@ stages:
           value: always-off
           expect: {completion: 0}
 
-      - cmd: dutctl
-        name: AC power off (always-off)
-        parameters:
-          agent: "[[attributes.Agent]]"
-          device: "[[attributes.Device]]"
-          command: power
-          args: ["off"]
-
-      # Lets the board drain, so the next power-on is a real AC power-on.
-      - cmd: sleep
-        name: The board loses AC power (always-off)
-        parameters:
-          duration: 15s
-
-      - cmd: dutctl
-        name: AC power on (always-off)
-        parameters:
-          agent: "[[attributes.Agent]]"
-          device: "[[attributes.Device]]"
-          command: power
-          args: ["on"]
+      - {<<: *ac-off, name: AC power off (always-off)}
+      - {<<: *ac-drain, name: The board loses AC power (always-off)}
+      - {<<: *ac-on, name: AC power on (always-off)}
+      - {<<: *ipmi-up, name: IPMI answers after the AC power-on (always-off)}
 
       - cmd: ipmi
-        name: IPMI answers after the AC power-on (always-off)
-        transport: *local
-        parameters:
-          lan: *lan
-          get: device/ipmi-version
-          retry: {timeout: 15m, interval: 10s}
-          expect: {eq: "2.0"}
-
-      # Gives the BMC time to power the host on, if the policy says so.
-      - cmd: sleep
-        name: The BMC applies the restore policy (always-off)
-        parameters:
-          duration: 1m
-
-      - cmd: ipmi
-        name: The host stayed off after AC power-on with always-off
+        name: The policy is still always-off after the AC cut
         transport: *local
         options: {on-failure: continue}
         parameters:
           lan: *lan
-          get: chassis/power
-          expect: {eq: off}
+          get: chassis/power-restore-policy
+          expect: {eq: always-off}
+
+      - {<<: *policy-time, name: The BMC applies the restore policy (always-off)}
+      - {<<: *host-stays-off, name: The host stays off with always-off}
 
       - cmd: ipmi
         name: The policy is set to always-on
@@ -100,57 +153,131 @@ stages:
           value: always-on
           expect: {completion: 0}
 
-      - cmd: dutctl
-        name: AC power off (always-on)
-        parameters:
-          agent: "[[attributes.Agent]]"
-          device: "[[attributes.Device]]"
-          command: power
-          args: ["off"]
-
-      # Lets the board drain, so the next power-on is a real AC power-on.
-      - cmd: sleep
-        name: The board loses AC power (always-on)
-        parameters:
-          duration: 15s
-
-      - cmd: dutctl
-        name: AC power on (always-on)
-        parameters:
-          agent: "[[attributes.Agent]]"
-          device: "[[attributes.Device]]"
-          command: power
-          args: ["on"]
+      - {<<: *ac-off, name: AC power off (always-on)}
+      - {<<: *ac-drain, name: The board loses AC power (always-on)}
+      - {<<: *ac-on, name: AC power on (always-on)}
+      - {<<: *ipmi-up, name: IPMI answers after the AC power-on (always-on)}
 
       - cmd: ipmi
-        name: IPMI answers after the AC power-on (always-on)
-        transport: *local
-        parameters:
-          lan: *lan
-          get: device/ipmi-version
-          retry: {timeout: 15m, interval: 10s}
-          expect: {eq: "2.0"}
-
-      # Gives the BMC time to power the host on, if the policy says so.
-      - cmd: sleep
-        name: The BMC applies the restore policy (always-on)
-        parameters:
-          duration: 1m
-
-      - cmd: ipmi
-        name: The host powered on after AC power-on with always-on
+        name: The policy is still always-on after the AC cut
         transport: *local
         options: {on-failure: continue}
         parameters:
           lan: *lan
+          get: chassis/power-restore-policy
+          expect: {eq: always-on}
+
+      - {<<: *host-powers-on, name: The host powers on with always-on}
+
+      - cmd: ipmi
+        name: The policy is set to previous
+        transport: *local
+        parameters:
+          lan: *lan
+          set: chassis/power-restore-policy
+          value: previous
+          expect: {completion: 0}
+
+      - {<<: *state-stored, name: Power control stores the host state on}
+      - {<<: *ac-off, name: "AC power off (previous, host on)"}
+      - {<<: *ac-drain, name: "The board loses AC power (previous, host on)"}
+      - {<<: *ac-on, name: "AC power on (previous, host on)"}
+      - {<<: *ipmi-up, name: "IPMI answers after the AC power-on (previous, host on)"}
+
+      - cmd: ipmi
+        name: The policy is still previous after the AC cut
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: chassis/power-restore-policy
+          expect: {eq: previous}
+
+      - {<<: *host-powers-on, name: The host powers on again with previous}
+
+      - cmd: ipmi
+        name: The host is powered off before the last cut
+        transport: *local
+        parameters:
+          lan: *lan
+          set: chassis/power
+          value: "off"
+          expect: {completion: 0}
+
+      - cmd: ipmi
+        name: The host is off before the last cut
+        transport: *local
+        parameters:
+          lan: *lan
           get: chassis/power
-          retry: {timeout: 3m, interval: 10s}
-          expect: {eq: on}
+          retry: {timeout: 1m, interval: 5s}
+          expect: {eq: "off"}
+
+      - {<<: *state-stored, name: Power control stores the host state off}
+      - {<<: *ac-off, name: "AC power off (previous, host off)"}
+      - {<<: *ac-drain, name: "The board loses AC power (previous, host off)"}
+      - {<<: *ac-on, name: "AC power on (previous, host off)"}
+      - {<<: *ipmi-up, name: "IPMI answers after the AC power-on (previous, host off)"}
+      - {<<: *policy-time, name: "The BMC applies the restore policy (previous, host off)"}
+      - {<<: *host-stays-off, name: The host stays off again with previous}
 
       - cmd: ipmi
         name: The policy from before is set again
         transport: *local
         options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          set: chassis/power-restore-policy
+          value: "{{ POLICY }}"
+          expect: {completion: 0}
+
+  # Runs only after a failure: a stopped file can leave the AC off or a test
+  # policy set.
+  - name: Set the AC and the policy back
+    run-condition: failure
+    steps:
+      - cmd: redfish
+        name: Collect a BMC dump
+        transport: *local
+        options:
+          timeout: 15m
+          on-failure: continue
+        parameters:
+          host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+          auth:
+            user: "[[attributes.BMCUser]]"
+            password: "[[attributes.BMCPassword]]"
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishManager]]/LogServices/Dump/Actions/LogService.CollectDiagnosticData"
+            body: { DiagnosticDataType: Manager }
+            status: [200, 202]
+            task: { wait: 10m, interval: 5s }
+
+      - cmd: shell
+        name: Upload the newest BMC dump to the firmware team
+        transport: *local
+        options:
+          timeout: 10m
+          on-failure: continue
+        parameters:
+          command: |
+            b=https://[[attributes.BMC]]:[[attributes.RedfishPort]]
+            e=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b[[attributes.RedfishManager]]/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
+            curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
+          expect:
+            - regex: '"uuid":"[0-9a-f-]{36}"'
+
+      - {<<: *ac-on, name: AC power is on again}
+      - {<<: *ipmi-up, name: IPMI answers again}
+
+      - cmd: ipmi
+        name: The policy from before is set again after the failure
+        transport: *local
         parameters:
           lan: *lan
           set: chassis/power-restore-policy
