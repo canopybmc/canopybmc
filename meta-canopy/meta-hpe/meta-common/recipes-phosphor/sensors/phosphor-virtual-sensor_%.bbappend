@@ -15,7 +15,15 @@ DEPENDS:remove = "exprtk"
 # carries an Expression that cannot be evaluated without exprtk.
 SRC_URI += "file://virtual_sensor_config.json"
 
+SRC_URI += "file://10-after-entity-manager.conf"
+
+FILES:${PN}:append = " \
+        ${systemd_system_unitdir}/phosphor-virtual-sensor.service.d/ \
+        "
+
 do_install:append() {
     install -D -m 0644 ${UNPACKDIR}/virtual_sensor_config.json \
         ${D}${datadir}/phosphor-virtual-sensor/virtual_sensor_config.json
+    install -D -m 0644 ${UNPACKDIR}/10-after-entity-manager.conf \
+        ${D}${systemd_system_unitdir}/phosphor-virtual-sensor.service.d/10-after-entity-manager.conf
 }
