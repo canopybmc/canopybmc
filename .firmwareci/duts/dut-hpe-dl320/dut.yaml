@@ -13,10 +13,17 @@ attributes:
   RedfishPowerChassis: /redfish/v1/Chassis/HPE_ProLiant_DL320_Gen11
   Agent: worker102.lab.9e.network:2024
   Device: dl320
+  ACPower: power
   Host: dl320g11-1.lab.9e.network
   Chassis:
     # entity-manager name of the baseboard, with spaces replaced by _
     Board: HPE_ProLiant_DL320_Gen11
+  # Seconds from the AC power-on: measured 149 (SSH), 155 (Redfish) and
+  # 155 (IPMI) on 2026-12-16, plus about one minute.
+  Readiness:
+    SSH: "210"
+    Redfish: "220"
+    IPMI: "220"
   Services:
     Active: >-
       xyz.openbmc_project.EntityManager.service
