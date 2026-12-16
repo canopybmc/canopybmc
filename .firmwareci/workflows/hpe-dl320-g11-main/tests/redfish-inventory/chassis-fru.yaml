@@ -1,0 +1,80 @@
+name: Redfish chassis FRU fields
+description: >-
+  The board's chassis over Redfish carries the board area fields of FRU 0:
+  manufacturer, product name, serial number and part number equal the board's
+  asset record, the same record that ipmi/fru.yaml compares over IPMI.
+
+defaults:
+  local: &local
+    proto: local
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+    validate: inventory
+
+stages:
+  - name: Redfish chassis FRU fields
+    steps:
+      # Waits on Redfish itself, see test rule 4 in the README.
+      - cmd: redfish
+        name: Redfish service answers
+        transport: *local
+        parameters:
+          <<: *admin
+          inventory:
+            retry: {timeout: 10m}
+            rules:
+              - {path: /redfish/v1, collection: Managers, op: ge, value: "1"}
+
+      # The BMC can add the board chassis some seconds after Redfish answers.
+      - cmd: redfish
+        name: The board chassis is served
+        transport: *local
+        parameters:
+          <<: *admin
+          inventory:
+            retry: {timeout: 5m, interval: 10s}
+            rules:
+              - {path: "[[attributes.RedfishChassis]]", prop: Id, op: exists}
+
+      - cmd: redfish
+        name: The chassis manufacturer is the FRU board manufacturer
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          inventory:
+            rules:
+              - {path: "[[attributes.RedfishChassis]]", prop: Manufacturer, op: eq, value: "[[attributes.FRU.Board.Manufacturer]]"}
+
+      - cmd: redfish
+        name: The chassis model is the FRU board product name
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          inventory:
+            rules:
+              - {path: "[[attributes.RedfishChassis]]", prop: Model, op: eq, value: "[[attributes.FRU.Board.Product]]"}
+
+      - cmd: redfish
+        name: The chassis serial number is the FRU board serial number
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          inventory:
+            rules:
+              - {path: "[[attributes.RedfishChassis]]", prop: SerialNumber, op: eq, value: "[[attributes.FRU.Board.Serial]]"}
+
+      - cmd: redfish
+        name: The chassis part number is the FRU board part number
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          inventory:
+            rules:
+              - {path: "[[attributes.RedfishChassis]]", prop: PartNumber, op: eq, value: "[[attributes.FRU.Board.PartNumber]]"}
