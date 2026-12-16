@@ -47,12 +47,18 @@ pre-stage:
     parameters:
       host: "[[attributes.BMC]]"
 
-  - cmd: cmd
-    name: Wait for BMC services
-    transport: &local
-      proto: local
+  - cmd: shell
+    name: Wait for BMC ready
+    transport: &bmc_ssh
+      proto: ssh
+      options:
+        host: "[[attributes.BMC]]"
+        user: root
+        password: "[[attributes.BMCPassword]]"
     options:
-      timeout: 2m
+      timeout: 5m
     parameters:
-      executable: sleep
-      args: ["15"]
+      command: >-
+        until busctl get-property xyz.openbmc_project.State.BMC
+        /xyz/openbmc_project/state/bmc0 xyz.openbmc_project.State.BMC
+        CurrentBMCState 2>/dev/null | grep -q Ready; do sleep 2; done
