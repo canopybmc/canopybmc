@@ -1,0 +1,173 @@
+name: Redfish HTTPS certificate replacement
+description: >-
+  A certificate from a test CA made on the runner replaces the HTTPS
+  certificate through the Redfish certificate service, and the BMC serves it
+  with a chain to the test CA. At the end the BMC goes back to a self-signed
+  default certificate. Client certificate login is not tested.
+
+defaults:
+  local: &local
+    proto: local
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+  bmc: &bmc
+    proto: ssh
+    options:
+      host: "[[attributes.BMC]]"
+      port: "[[attributes.SSHPort]]"
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+
+stages:
+  - name: Redfish HTTPS certificate replacement
+    steps:
+      # Waits on Redfish itself: an open port does not mean that the BMC is up.
+      - cmd: redfish
+        name: Redfish service answers
+        transport: *local
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 10m}
+            rules:
+              - {path: /redfish/v1, collection: Managers, op: ge, value: "1"}
+
+      # On the first boot, the certificate manager publishes the HTTPS
+      # certificate some seconds after Redfish answers.
+      - cmd: redfish
+        name: The manager holds an HTTPS certificate
+        transport: *local
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 5m}
+            rules:
+              - {path: "[[attributes.RedfishManager]]/NetworkProtocol/HTTPS/Certificates/1", prop: Id, op: exists}
+
+      # Fresh keys in every run, so nothing is stored and nothing expires. The
+      # server certificate names the BMC by its address, and by its name too
+      # when BMC is a host name.
+      - cmd: shell
+        name: Make the test CA and the server certificate on the runner
+        transport: *local
+        parameters:
+          command: |
+            set -e
+            d=$(mktemp -d /tmp/ts-certs.XXXXXX); cd "$d"
+            trap 'rm -rf "$d"' EXIT
+            b='[[attributes.BMC]]'
+            case "$b" in
+              *[!0-9.]*) ip=$(getent hosts "$b" | awk '{print $1; exit}'); test -n "$ip"; san="DNS:$b,IP:$ip" ;;
+              *) san="IP:$b" ;;
+            esac
+            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 2 -subj /CN=ts-test-ca \
+              -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
+              -keyout ca.key -out ca.crt 2>/dev/null
+            openssl req -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -subj /CN=ts-https -keyout server.key -out server.csr 2>/dev/null
+            printf 'subjectAltName=%s\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' "$san" > server.ext
+            openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile server.ext -out server.crt 2>/dev/null
+            trap - EXIT
+            echo "$d"
+          variable: CERT_DIR
+          expect:
+            - regex: '^/tmp/ts-certs\.[A-Za-z0-9]+$'
+
+      # A variable cannot hold a PEM and a redfish step takes no body from a
+      # file, so curl sends the key and the certificate in one PEM.
+      - cmd: shell
+        name: The HTTPS certificate is replaced
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          command: |
+            cd "{{ CERT_DIR }}"
+            cat server.key server.crt > server.pem
+            jq -n --rawfile pem server.pem '{CertificateString: $pem, CertificateType: "PEM",
+              CertificateUri: {"@odata.id": "[[attributes.RedfishManager]]/NetworkProtocol/HTTPS/Certificates/1"}}' > replace.json
+            curl -sk -m 60 -u '[[attributes.BMCUser]]:[[attributes.BMCPassword]]' -o replace.out -w '%{http_code}' \
+              -H 'Content-Type: application/json' -d @replace.json \
+              'https://[[attributes.BMC]]:[[attributes.RedfishPort]]/redfish/v1/CertificateService/Actions/CertificateService.ReplaceCertificate'
+            cat replace.out >&2
+          expect:
+            - regex: '^20[04]$'
+
+      - cmd: redfish
+        name: Redfish reports the test certificate
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 1m}
+            rules:
+              - {path: "[[attributes.RedfishManager]]/NetworkProtocol/HTTPS/Certificates/1", prop: Subject/CommonName, op: eq, value: ts-https}
+
+      # Without -k, curl checks the chain against the test CA and the address
+      # against the SAN, and answers 000 if either fails.
+      - cmd: shell
+        name: The BMC serves a certificate that chains to the test CA
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          command: >-
+            curl -s -m 20 -o /dev/null -w '%{http_code}' --cacert '{{ CERT_DIR }}/ca.crt'
+            'https://[[attributes.BMC]]:[[attributes.RedfishPort]]/redfish/v1'
+          retry: {timeout: 1m, interval: 5s}
+          expect:
+            - regex: '^200$'
+
+      # Cleanup, also after a failure. The old key cannot be read back. Without
+      # a certificate file, the OpenBMC certificate manager and bmcweb make a
+      # new self-signed certificate, as after a flash.
+      - cmd: shell
+        name: The test certificate is removed on the BMC
+        transport: *bmc
+        options: {on-failure: continue}
+        parameters:
+          command: >-
+            rm -f /etc/ssl/certs/https/server.pem;
+            systemctl restart phosphor-certificate-manager@bmcweb.service bmcweb.service;
+            systemctl is-active bmcweb.service
+          expect:
+            - regex: '^active$'
+
+      - cmd: redfish
+        name: The BMC serves a certificate that the test CA did not issue
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          <<: *admin
+          validate: inventory
+          inventory:
+            retry: {timeout: 2m}
+            rules:
+              - {path: "[[attributes.RedfishManager]]/NetworkProtocol/HTTPS/Certificates/1", prop: Issuer/CommonName, op: ne, value: ts-test-ca}
+
+      # curl exits with 60 when the served certificate does not chain to the
+      # test CA, so the HTTPS port no longer serves the test certificate.
+      - cmd: shell
+        name: The BMC no longer serves the test certificate
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          command: >-
+            curl -s -m 20 -o /dev/null --cacert '{{ CERT_DIR }}/ca.crt'
+            'https://[[attributes.BMC]]:[[attributes.RedfishPort]]/redfish/v1'; echo "curl exit $?"
+          retry: {timeout: 2m, interval: 10s}
+          expect:
+            - regex: '^curl exit 60$'
+
+      - cmd: shell
+        name: The test certificates are removed from the runner
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          command: rm -rf '{{ CERT_DIR }}' && test ! -e '{{ CERT_DIR }}' && echo removed
+          expect:
+            - regex: '^removed$'

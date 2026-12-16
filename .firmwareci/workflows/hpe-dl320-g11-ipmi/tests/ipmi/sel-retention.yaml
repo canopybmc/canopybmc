@@ -1,0 +1,239 @@
+name: IPMI SEL retention
+description: >-
+  Three added SEL entries get three record IDs and read back by them, and the
+  SEL keeps all three with their IDs over a graceful Redfish BMC restart.
+  Delete SEL Entry is not tested: IPMI 2.0 appendix G makes it optional.
+
+defaults:
+  local: &local
+    proto: local
+  admin: &admin
+    host: "[[attributes.BMC]]:[[attributes.RedfishPort]]"
+    auth:
+      user: "[[attributes.BMCUser]]"
+      password: "[[attributes.BMCPassword]]"
+  lan: &lan
+    host: "[[attributes.BMC]]"
+    port: "[[attributes.IPMIPort]]"
+    user: "[[attributes.BMCUser]]"
+    password: "[[attributes.BMCPassword]]"
+    cipher: 17
+
+stages:
+  - name: IPMI SEL retention
+    steps:
+      # Waits until the BMC answers IPMI over LAN.
+      - cmd: ipmi
+        name: IPMI answers over LAN
+        transport: *local
+        parameters:
+          lan: *lan
+          get: device/ipmi-version
+          retry: {timeout: 10m, interval: 10s}
+          expect: {eq: "2.0"}
+
+      - cmd: ipmi
+        name: SEL entry A is added
+        transport: *local
+        parameters:
+          lan: *lan
+          set: sel/entry
+          value: {sensor-type: physical-security, sensor: 1, event-type: sensor-specific, event-data: 0x00 0xff 0xff}
+          expect: {completion: 0}
+
+      - cmd: ipmi
+        name: Remember the ID of SEL entry A
+        transport: *local
+        parameters:
+          lan: *lan
+          get: sel/last/id
+          expect: {ne: ""}
+          variable: SEL_A
+
+      - cmd: ipmi
+        name: SEL entry B is added
+        transport: *local
+        parameters:
+          lan: *lan
+          set: sel/entry
+          value: {sensor-type: physical-security, sensor: 2, event-type: sensor-specific, event-data: 0x00 0xff 0xff}
+          expect: {completion: 0}
+
+      # A BMC that drops an added entry would give the newest ID again.
+      - cmd: ipmi
+        name: Remember the ID of SEL entry B, a new ID
+        transport: *local
+        parameters:
+          lan: *lan
+          get: sel/last/id
+          expect:
+            - {ne: ""}
+            - {ne: "{{ SEL_A }}"}
+          variable: SEL_B
+
+      - cmd: ipmi
+        name: SEL entry C is added
+        transport: *local
+        parameters:
+          lan: *lan
+          set: sel/entry
+          value: {sensor-type: physical-security, sensor: 3, event-type: sensor-specific, event-data: 0x00 0xff 0xff}
+          expect: {completion: 0}
+
+      - cmd: ipmi
+        name: Remember the ID of SEL entry C, a new ID
+        transport: *local
+        parameters:
+          lan: *lan
+          get: sel/last/id
+          expect:
+            - {ne: ""}
+            - {ne: "{{ SEL_A }}"}
+            - {ne: "{{ SEL_B }}"}
+          variable: SEL_C
+
+      - cmd: ipmi
+        name: Remember the number of SEL entries
+        transport: *local
+        parameters:
+          lan: *lan
+          get: sel/entries
+          expect: {ge: 3}
+          variable: SEL_COUNT
+
+      - cmd: ipmi
+        name: SEL entry A reads back by its ID
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: sel/*/sensor-type
+          where: {id: "{{ SEL_A }}"}
+          expect:
+            - {count: 1}
+            - {eq: Physical Security}
+
+      - cmd: ipmi
+        name: SEL entry B reads back by its ID
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: sel/*/sensor-type
+          where: {id: "{{ SEL_B }}"}
+          expect:
+            - {count: 1}
+            - {eq: Physical Security}
+
+      - cmd: ipmi
+        name: SEL entry C reads back by its ID
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: sel/*/sensor-type
+          where: {id: "{{ SEL_C }}"}
+          expect:
+            - {count: 1}
+            - {eq: Physical Security}
+
+      - cmd: redfish
+        name: Manager.Reset GracefulRestart restarts the BMC
+        transport: *local
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishManager]]/Actions/Manager.Reset"
+            body: {ResetType: GracefulRestart}
+            status: [200, 202, 204]
+            restart: {down: 3m, up: 10m}
+
+      - cmd: ipmi
+        name: IPMI answers over LAN after the restart
+        transport: *local
+        parameters:
+          lan: *lan
+          get: device/ipmi-version
+          retry: {timeout: 10m, interval: 10s}
+          expect: {eq: "2.0"}
+
+      - cmd: ipmi
+        name: SEL entry A is kept over the restart
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: sel/*/sensor-type
+          where: {id: "{{ SEL_A }}"}
+          expect:
+            - {count: 1}
+            - {eq: Physical Security}
+
+      - cmd: ipmi
+        name: SEL entry B is kept over the restart
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: sel/*/sensor-type
+          where: {id: "{{ SEL_B }}"}
+          expect:
+            - {count: 1}
+            - {eq: Physical Security}
+
+      - cmd: ipmi
+        name: SEL entry C is kept over the restart
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: sel/*/sensor-type
+          where: {id: "{{ SEL_C }}"}
+          expect:
+            - {count: 1}
+            - {eq: Physical Security}
+
+      - cmd: ipmi
+        name: The SEL has at least as many entries as before the restart
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: sel/entries
+          expect: {ge: "{{ SEL_COUNT }}"}
+  - name: BMC collection on failure
+    on-failure: continue
+    run-condition: failure
+    steps:
+      - cmd: redfish
+        name: Collect a BMC dump
+        transport: *local
+        options:
+          timeout: 15m
+        parameters:
+          <<: *admin
+          validate: request
+          request:
+            method: POST
+            path: "[[attributes.RedfishManager]]/LogServices/Dump/Actions/LogService.CollectDiagnosticData"
+            body: { DiagnosticDataType: Manager }
+            status: [200, 202]
+            task: { wait: 10m, interval: 5s }
+
+      - cmd: shell
+        name: Upload the newest BMC dump to the firmware team
+        transport: *local
+        options:
+          timeout: 10m
+        parameters:
+          command: |
+            b=https://[[attributes.BMC]]:[[attributes.RedfishPort]]
+            e=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b[[attributes.RedfishManager]]/LogServices/Dump/Entries | jq -r '.Members[-1]["@odata.id"]')
+            u=$(curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] $b$e | jq -r .AdditionalDataURI)
+            f=/tmp/[[attributes.BMC]]-{{ FAILED_STEP }}.tar.xz
+            curl -fsSk -u [[attributes.BMCUser]]:[[attributes.BMCPassword]] -o $f $b$u && ls -l $f >&2
+            curl -fsS -H "Authorization: Bearer [[secrets.FFDC_UPLOAD_CI_TOKEN]]" -F "file=@$f;type=application/octet-stream" https://logupload.canopybmc.org/api/v1/upload
+          expect:
+            - regex: '"uuid":"[0-9a-f-]{36}"'
