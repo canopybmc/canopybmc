@@ -2,7 +2,8 @@ name: IPMI sensor data repository
 description: >-
   The sensor data repository follows the IPMI specification: version 1.5,
   holds records, hands out reservations and refuses a partial read without
-  one. No threshold sensor is in a critical or non-recoverable state.
+  one. No threshold sensor is in a critical or non-recoverable state, and
+  every sensor has its own name.
 
 defaults:
   local: &local
@@ -73,6 +74,19 @@ stages:
           get: sdr/*/state
           where: {type: threshold}
           expect: {matches: '^(ok|nc|ns)$'}
+
+      # IPMI software tells sensors apart by name. ipmitool shows the first 16
+      # characters of a name, so two names that differ only after them count
+      # as the same name. Sensor numbers are not checked: they are unique only
+      # per sensor owner and LUN.
+      - cmd: ipmi
+        name: Sensor names are unique
+        transport: *local
+        options: {on-failure: continue}
+        parameters:
+          lan: *lan
+          get: sdr/*/name
+          expect: distinct
 
       - cmd: ipmi
         name: SDR repository info rejects an extra byte
