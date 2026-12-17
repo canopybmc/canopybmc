@@ -21,7 +21,7 @@ Signed-off-by: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
  1 file changed, 36 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/hwmon/gxp-fan-ctrl.c b/drivers/hwmon/gxp-fan-ctrl.c
-index a0ad0157e5a1..6106f56873f2 100644
+index 39fd42873b54..b20e98b57ff2 100644
 --- a/drivers/hwmon/gxp-fan-ctrl.c
 +++ b/drivers/hwmon/gxp-fan-ctrl.c
 @@ -14,6 +14,7 @@
@@ -40,7 +40,7 @@ index a0ad0157e5a1..6106f56873f2 100644
  };
  
  static bool fan_powered(struct gxp_fan_ctrl_drvdata *drvdata)
-@@ -163,11 +165,23 @@ static const struct hwmon_chip_info gxp_fan_ctrl_chip_info = {
+@@ -165,11 +167,23 @@ static const struct hwmon_chip_info gxp_fan_ctrl_chip_info = {
  	.info = gxp_fan_ctrl_info,
  };
  
@@ -65,7 +65,7 @@ index a0ad0157e5a1..6106f56873f2 100644
  
  	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
  	if (!drvdata)
-@@ -192,6 +206,21 @@ static int gxp_fan_ctrl_probe(struct platform_device *pdev)
+@@ -194,6 +208,21 @@ static int gxp_fan_ctrl_probe(struct platform_device *pdev)
  		drvdata->fan_supply = NULL;
  	}
  
@@ -87,7 +87,7 @@ index a0ad0157e5a1..6106f56873f2 100644
  	hwmon_dev = devm_hwmon_device_register_with_info(dev,
  							 "hpe_gxp_fan_ctrl",
  							 drvdata,
-@@ -201,6 +230,11 @@ static int gxp_fan_ctrl_probe(struct platform_device *pdev)
+@@ -203,6 +232,11 @@ static int gxp_fan_ctrl_probe(struct platform_device *pdev)
  	return PTR_ERR_OR_ZERO(hwmon_dev);
  }
  
@@ -99,7 +99,7 @@ index a0ad0157e5a1..6106f56873f2 100644
  static const struct of_device_id gxp_fan_ctrl_of_match[] = {
  	{ .compatible = "hpe,gxp-fan-ctrl", },
  	{},
-@@ -209,6 +243,7 @@ MODULE_DEVICE_TABLE(of, gxp_fan_ctrl_of_match);
+@@ -211,6 +245,7 @@ MODULE_DEVICE_TABLE(of, gxp_fan_ctrl_of_match);
  
  static struct platform_driver gxp_fan_ctrl_driver = {
  	.probe		= gxp_fan_ctrl_probe,

@@ -19,7 +19,7 @@ Signed-off-by: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
  1 file changed, 31 insertions(+)
 
 diff --git a/drivers/hwmon/gxp-fan-ctrl.c b/drivers/hwmon/gxp-fan-ctrl.c
-index 6106f56873f2..41d5ad0bf4a8 100644
+index b20e98b57ff2..ec7845b1f976 100644
 --- a/drivers/hwmon/gxp-fan-ctrl.c
 +++ b/drivers/hwmon/gxp-fan-ctrl.c
 @@ -12,6 +12,7 @@
@@ -38,7 +38,7 @@ index 6106f56873f2..41d5ad0bf4a8 100644
  	u8			pwm_shutdown;
  };
  
-@@ -175,6 +177,24 @@ static void gxp_fan_ctrl_restore_pwm(void *data)
+@@ -177,6 +179,24 @@ static void gxp_fan_ctrl_restore_pwm(void *data)
  		       drvdata->base + GXP_FAN_PWM_BASE + i);
  }
  
@@ -63,7 +63,7 @@ index 6106f56873f2..41d5ad0bf4a8 100644
  static int gxp_fan_ctrl_probe(struct platform_device *pdev)
  {
  	struct gxp_fan_ctrl_drvdata *drvdata;
-@@ -221,6 +241,17 @@ static int gxp_fan_ctrl_probe(struct platform_device *pdev)
+@@ -223,6 +243,17 @@ static int gxp_fan_ctrl_probe(struct platform_device *pdev)
  	if (ret)
  		return ret;
  
