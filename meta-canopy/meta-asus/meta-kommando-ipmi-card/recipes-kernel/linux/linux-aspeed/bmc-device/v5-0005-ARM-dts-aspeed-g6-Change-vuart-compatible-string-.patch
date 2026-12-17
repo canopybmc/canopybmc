@@ -21,10 +21,10 @@ Signed-off-by: Grégoire Layet <gregoire.layet@9elements.com>
  1 file changed, 4 insertions(+), 4 deletions(-)
 
 diff --git a/arch/arm/boot/dts/aspeed/aspeed-g6.dtsi b/arch/arm/boot/dts/aspeed/aspeed-g6.dtsi
-index 56bb3b0444f7..7c02633f2bd6 100644
+index 4d44a1f0ace5..3c0ed8caf7cf 100644
 --- a/arch/arm/boot/dts/aspeed/aspeed-g6.dtsi
 +++ b/arch/arm/boot/dts/aspeed/aspeed-g6.dtsi
-@@ -707,7 +707,7 @@ emmc: sdhci@1e750100 {
+@@ -664,7 +664,7 @@ emmc: sdhci@1e750100 {
  			};
 
  			vuart1: serial@1e787000 {
@@ -33,7 +33,7 @@ index 56bb3b0444f7..7c02633f2bd6 100644
  				reg = <0x1e787000 0x40>;
  				reg-shift = <2>;
  				interrupts = <GIC_SPI 147 IRQ_TYPE_LEVEL_HIGH>;
-@@ -717,7 +717,7 @@ vuart1: serial@1e787000 {
+@@ -674,7 +674,7 @@ vuart1: serial@1e787000 {
  			};
 
  			vuart3: serial@1e787800 {
@@ -42,7 +42,7 @@ index 56bb3b0444f7..7c02633f2bd6 100644
  				reg = <0x1e787800 0x40>;
  				reg-shift = <2>;
  				interrupts = <GIC_SPI 180 IRQ_TYPE_LEVEL_HIGH>;
-@@ -727,7 +727,7 @@ vuart3: serial@1e787800 {
+@@ -684,7 +684,7 @@ vuart3: serial@1e787800 {
  			};
 
  			vuart2: serial@1e788000 {
@@ -51,7 +51,7 @@ index 56bb3b0444f7..7c02633f2bd6 100644
  				reg = <0x1e788000 0x40>;
  				reg-shift = <2>;
  				interrupts = <GIC_SPI 148 IRQ_TYPE_LEVEL_HIGH>;
-@@ -737,7 +737,7 @@ vuart2: serial@1e788000 {
+@@ -694,7 +694,7 @@ vuart2: serial@1e788000 {
  			};
 
  			vuart4: serial@1e788800 {

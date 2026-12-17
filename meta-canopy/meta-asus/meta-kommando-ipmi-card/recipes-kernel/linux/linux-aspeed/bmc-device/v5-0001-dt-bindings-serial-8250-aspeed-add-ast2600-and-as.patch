@@ -30,10 +30,10 @@ Signed-off-by: Grégoire Layet <gregoire.layet@9elements.com>
  1 file changed, 40 insertions(+), 2 deletions(-)
 
 diff --git a/Documentation/devicetree/bindings/serial/8250.yaml b/Documentation/devicetree/bindings/serial/8250.yaml
-index bb7b9c87a807..8dd4b7af0c0d 100644
+index 8c2c177faf89..18d7aa3a61de 100644
 --- a/Documentation/devicetree/bindings/serial/8250.yaml
 +++ b/Documentation/devicetree/bindings/serial/8250.yaml
-@@ -18,12 +18,34 @@ allOf:
+@@ -18,6 +18,15 @@ allOf:
              - aspeed,lpc-io-reg
          - required:
              - aspeed,lpc-interrupts
@@ -49,9 +49,10 @@ index bb7b9c87a807..8dd4b7af0c0d 100644
          - required:
              - aspeed,sirq-polarity-sense
      then:
-       properties:
+@@ -25,6 +34,19 @@ allOf:
          compatible:
-           const: aspeed,ast2500-vuart
+           contains:
+             const: aspeed,ast2500-vuart
 +  - if:
 +      required:
 +        - aspeed,vuart-over-pci
@@ -68,7 +69,7 @@ index bb7b9c87a807..8dd4b7af0c0d 100644
    - if:
        properties:
          compatible:
-@@ -106,6 +128,9 @@ properties:
+@@ -107,6 +129,9 @@ properties:
        - const: ns16850
        - const: aspeed,ast2400-vuart
        - const: aspeed,ast2500-vuart
@@ -78,7 +79,7 @@ index bb7b9c87a807..8dd4b7af0c0d 100644
        - const: intel,xscale-uart
        - const: mrvl,pxa-uart
        - const: nuvoton,wpcm450-uart
-@@ -297,7 +322,8 @@ properties:
+@@ -303,7 +328,8 @@ properties:
      $ref: /schemas/types.yaml#/definitions/uint32-array
      maxItems: 1
      description: |
@@ -88,7 +89,7 @@ index bb7b9c87a807..8dd4b7af0c0d 100644
 
    aspeed,lpc-interrupts:
      $ref: /schemas/types.yaml#/definitions/uint32-array
-@@ -306,7 +332,19 @@ properties:
+@@ -312,7 +338,19 @@ properties:
      description: |
        A 2-cell property describing the VUART SIRQ number and SIRQ
        polarity (IRQ_TYPE_LEVEL_LOW or IRQ_TYPE_LEVEL_HIGH).  Only

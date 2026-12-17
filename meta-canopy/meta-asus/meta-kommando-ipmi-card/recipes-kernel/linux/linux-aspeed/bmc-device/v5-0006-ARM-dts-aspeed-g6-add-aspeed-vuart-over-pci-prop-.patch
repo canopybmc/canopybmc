@@ -21,10 +21,10 @@ Signed-off-by: Grégoire Layet <gregoire.layet@9elements.com>
  1 file changed, 4 insertions(+)
 
 diff --git a/arch/arm/boot/dts/aspeed/aspeed-g6.dtsi b/arch/arm/boot/dts/aspeed/aspeed-g6.dtsi
-index 7c02633f2bd6..fbd7ab6332a1 100644
+index 3c0ed8caf7cf..9fbf6c50ef10 100644
 --- a/arch/arm/boot/dts/aspeed/aspeed-g6.dtsi
 +++ b/arch/arm/boot/dts/aspeed/aspeed-g6.dtsi
-@@ -722,7 +722,9 @@ vuart3: serial@1e787800 {
+@@ -679,7 +679,9 @@ vuart3: serial@1e787800 {
  				reg-shift = <2>;
  				interrupts = <GIC_SPI 180 IRQ_TYPE_LEVEL_HIGH>;
  				clocks = <&syscon ASPEED_CLK_APB2>;
@@ -34,7 +34,7 @@ index 7c02633f2bd6..fbd7ab6332a1 100644
  				status = "disabled";
  			};
 
-@@ -742,7 +744,9 @@ vuart4: serial@1e788800 {
+@@ -699,7 +701,9 @@ vuart4: serial@1e788800 {
  				reg-shift = <2>;
  				interrupts = <GIC_SPI 181 IRQ_TYPE_LEVEL_HIGH>;
  				clocks = <&syscon ASPEED_CLK_APB2>;

@@ -1,5 +1,9 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 
+KBRANCH:kommando-ipmi-card = "dev-7.3"
+LINUX_VERSION:kommando-ipmi-card = "7.3.9"
+SRCREV:kommando-ipmi-card = "0d39a5db708b79b5326fa2a6a2e3f3cdbf4fa76b"
+
 SRC_URI:append:kommando-ipmi-card = " \
      file://kommando-ipmi-card.cfg \
      file://aspeed-bmc-asus-kommando-ipmi-card.dts \

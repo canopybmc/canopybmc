@@ -33,10 +33,10 @@ Signed-off-by: Grégoire Layet <gregoire.layet@9elements.com>
  1 file changed, 7 insertions(+)
 
 diff --git a/arch/arm/boot/dts/aspeed/aspeed-g6.dtsi b/arch/arm/boot/dts/aspeed/aspeed-g6.dtsi
-index 56bb3b0444f7..a93fa4cf5d8f 100644
+index 9fbf6c50ef10..63903a449aab 100644
 --- a/arch/arm/boot/dts/aspeed/aspeed-g6.dtsi
 +++ b/arch/arm/boot/dts/aspeed/aspeed-g6.dtsi
-@@ -617,6 +617,13 @@ kcs4: kcs@114 {
+@@ -574,6 +574,13 @@ kcs4: kcs@114 {
  					status = "disabled";
  				};
 
