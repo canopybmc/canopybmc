@@ -7,24 +7,27 @@ Subject: [PATCH] hwmon: gxp-fan-ctrl: use fan-supply regulator and fix sysfs
 Replace the direct FN2 syscon dependency with a fan-supply regulator
 consumer for host power state detection.
 
-Remove non-standard fan_enable attribute and add standard pwm_enable,
-and update the sysfs documentation to match. Reject PWM writes with
--EACCES when host power is off.
+Remove the non-standard fan_enable attribute and add the standard
+pwm_enable. The controller only has manual PWM control, so pwm_enable
+reads 1 and only accepts 1, as the hwmon ABI defines it. It does not
+report the fan supply state; that is the state of the fan-supply
+regulator. Reject PWM writes with -EACCES when host power is off, and
+update the sysfs documentation to match.
 
 Upstream-Status: Pending
 
 Signed-off-by: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
 Signed-off-by: Pedro Maione <pedro.maione@9elements.com>
 ---
- Documentation/hwmon/gxp-fan-ctrl.rst |   6 +-
- drivers/hwmon/gxp-fan-ctrl.c         | 187 +++++++++++----------------
- 2 files changed, 80 insertions(+), 113 deletions(-)
+ Documentation/hwmon/gxp-fan-ctrl.rst |   8 +-
+ drivers/hwmon/gxp-fan-ctrl.c         | 189 +++++++++++----------------
+ 2 files changed, 84 insertions(+), 113 deletions(-)
 
 diff --git a/Documentation/hwmon/gxp-fan-ctrl.rst b/Documentation/hwmon/gxp-fan-ctrl.rst
-index ae3397e81c04..6a4833d61338 100644
+index ae3397e81c04..b739cb969437 100644
 --- a/Documentation/hwmon/gxp-fan-ctrl.rst
 +++ b/Documentation/hwmon/gxp-fan-ctrl.rst
-@@ -22,7 +22,7 @@ Sysfs attributes
+@@ -22,7 +22,9 @@ Sysfs attributes
  ----------------
  
  ======================= ===========================================================
@@ -32,11 +35,13 @@ index ae3397e81c04..6a4833d61338 100644
 -fan[0-7]_fault		Fan 0 to 7 respective fault status: 1 fail, 0 ok
 -fan[0-7]_enable         Fan 0 to 7 respective enabled status: 1 enabled, 0 disabled
 +pwm[1-8]		Fan 1 to 8 respective PWM value (0-255)
-+pwm[1-8]_enable		Fan 1 to 8 respective enabled status: 1 enabled, 0 disabled
++pwm[1-8]_enable		Fan 1 to 8 control mode: always 1 (manual), only 1 can be written
 +fan[1-8]_fault		Fan 1 to 8 respective fault status: 1 fail, 0 ok
  ======================= ===========================================================
++
++While the fan supply is off, pwm[1-8] read 0 and writes fail with -EACCES.
 diff --git a/drivers/hwmon/gxp-fan-ctrl.c b/drivers/hwmon/gxp-fan-ctrl.c
-index 33decc881b92..a0ad0157e5a1 100644
+index 33decc881b92..39fd42873b54 100644
 --- a/drivers/hwmon/gxp-fan-ctrl.c
 +++ b/drivers/hwmon/gxp-fan-ctrl.c
 @@ -1,5 +1,10 @@
@@ -51,7 +56,7 @@ index 33decc881b92..a0ad0157e5a1 100644
  
  #include <linux/bits.h>
  #include <linux/err.h>
-@@ -10,121 +15,96 @@
+@@ -10,121 +15,99 @@
  #include <linux/mod_devicetable.h>
  #include <linux/platform_device.h>
  #include <linux/regmap.h>
@@ -135,7 +140,8 @@ index 33decc881b92..a0ad0157e5a1 100644
 +			*val = 0;
 +		return 0;
 +	case hwmon_pwm_enable:
-+		*val = fan_powered(drvdata) ? 1 : 0;
++		/* Manual control through pwmN is the only mode. */
++		*val = 1;
  		return 0;
  	default:
  		return -EOPNOTSUPP;
@@ -176,6 +182,8 @@ index 33decc881b92..a0ad0157e5a1 100644
 +			return -EINVAL;
 +		writeb(val, drvdata->base + GXP_FAN_PWM_BASE + channel);
  		return 0;
++	case hwmon_pwm_enable:
++		return val == 1 ? 0 : -EINVAL;
  	default:
  		return -EOPNOTSUPP;
  	}
@@ -217,7 +225,7 @@ index 33decc881b92..a0ad0157e5a1 100644
  	default:
  		return -EOPNOTSUPP;
  	}
-@@ -134,33 +114,24 @@ static umode_t gxp_fan_ctrl_is_visible(const void *_data,
+@@ -134,33 +117,23 @@ static umode_t gxp_fan_ctrl_is_visible(const void *_data,
  				       enum hwmon_sensor_types type,
  				       u32 attr, int channel)
  {
@@ -243,9 +251,8 @@ index 33decc881b92..a0ad0157e5a1 100644
 -			break;
 -		default:
 -			break;
-+			return 0644;
 +		case hwmon_pwm_enable:
-+			return 0444;
++			return 0644;
  		}
  		break;
  	default:
@@ -257,7 +264,7 @@ index 33decc881b92..a0ad0157e5a1 100644
  }
  
  static const struct hwmon_ops gxp_fan_ctrl_ops = {
-@@ -171,30 +142,25 @@ static const struct hwmon_ops gxp_fan_ctrl_ops = {
+@@ -171,30 +144,25 @@ static const struct hwmon_ops gxp_fan_ctrl_ops = {
  
  static const struct hwmon_channel_info * const gxp_fan_ctrl_info[] = {
  	HWMON_CHANNEL_INFO(fan,
@@ -300,7 +307,7 @@ index 33decc881b92..a0ad0157e5a1 100644
  };
  
  static int gxp_fan_ctrl_probe(struct platform_device *pdev)
-@@ -203,8 +169,7 @@ static int gxp_fan_ctrl_probe(struct platform_device *pdev)
+@@ -203,8 +171,7 @@ static int gxp_fan_ctrl_probe(struct platform_device *pdev)
  	struct device *dev = &pdev->dev;
  	struct device *hwmon_dev;
  
@@ -310,7 +317,7 @@ index 33decc881b92..a0ad0157e5a1 100644
  	if (!drvdata)
  		return -ENOMEM;
  
-@@ -219,13 +184,15 @@ static int gxp_fan_ctrl_probe(struct platform_device *pdev)
+@@ -219,13 +186,15 @@ static int gxp_fan_ctrl_probe(struct platform_device *pdev)
  		return dev_err_probe(dev, PTR_ERR(drvdata->xreg_map),
  				     "failed to find hpe,xreg syscon\n");
  

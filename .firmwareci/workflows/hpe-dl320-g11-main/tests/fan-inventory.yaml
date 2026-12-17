@@ -35,15 +35,15 @@ stages:
             echo "$S ActiveState=$A NRestarts=$R"
             [ "$A" = active ] && [ "$R" = 0 ]
       - cmd: shell
-        name: fansensor logged no presence or fault read errors
+        name: fansensor logged no presence, fault or pwm_enable errors
         transport: *bmc_ssh
         options:
           timeout: 10s
         parameters:
           command: |
-            E=$(journalctl -b --no-pager -o cat -u xyz.openbmc_project.fansensor.service | grep -E "Error requesting gpio|Error reading gpio|Malformed Presence|Failed to read '")
+            E=$(journalctl -b --no-pager -o cat -u xyz.openbmc_project.fansensor.service | grep -E "Error requesting gpio|Error reading gpio|Malformed Presence|Failed to read '|Error read/write '")
             if [ -n "$E" ]; then echo "$E"; exit 1; fi
-            echo "no presence or fault read errors since boot"
+            echo "no presence, fault or pwm_enable errors since boot"
       - cmd: shell
         name: phosphor-fan and inventory manager not installed
         transport: *bmc_ssh
@@ -109,10 +109,10 @@ stages:
           timeout: 3m
         parameters:
           command: |
-            N=$(grep -lx hpe_gxp_fan_ctrl /sys/class/hwmon/hwmon*/name) || exit 1
-            H=${N%/name}
-            until [ "$(cat $H/pwm3_enable)" = 1 ]; do sleep 2; done
-            echo "pwm3_enable=1"
+            R=$(grep -lx gxp-host-power /sys/class/regulator/regulator.*/name) || exit 1
+            R=${R%/name}
+            until [ "$(cat $R/state)" = enabled ]; do sleep 2; done
+            echo "gxp-host-power regulator enabled"
 
   - name: fansensor Fan Items
     steps:
@@ -320,10 +320,10 @@ stages:
           timeout: 2m
         parameters:
           command: |
-            N=$(grep -lx hpe_gxp_fan_ctrl /sys/class/hwmon/hwmon*/name) || exit 1
-            H=${N%/name}
-            until [ "$(cat $H/pwm3_enable)" = 0 ]; do sleep 2; done
-            echo "pwm3_enable=0"
+            R=$(grep -lx gxp-host-power /sys/class/regulator/regulator.*/name) || exit 1
+            R=${R%/name}
+            until [ "$(cat $R/state)" = disabled ]; do sleep 2; done
+            echo "gxp-host-power regulator disabled"
 
   - name: Presence and Health With Host Off
     steps:

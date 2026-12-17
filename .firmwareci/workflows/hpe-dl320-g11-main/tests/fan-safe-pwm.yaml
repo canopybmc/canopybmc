@@ -37,10 +37,10 @@ stages:
           timeout: 3m
         parameters:
           command: |
-            N=$(grep -lx hpe_gxp_fan_ctrl /sys/class/hwmon/hwmon*/name) || exit 1
-            H=${N%/name}
-            until [ "$(cat $H/pwm8_enable)" = 1 ]; do sleep 2; done
-            echo "pwm8_enable=1"
+            R=$(grep -lx gxp-host-power /sys/class/regulator/regulator.*/name) || exit 1
+            R=${R%/name}
+            until [ "$(cat $R/state)" = enabled ]; do sleep 2; done
+            echo "gxp-host-power regulator enabled"
 
   - name: Write a Channel With No Fan
     steps:

@@ -2,9 +2,11 @@ name: "Fan: Kernel and GPIO Interfaces"
 description: >-
   Verify the kernel side of the fan rework with the host off. gxp-fan-ctrl
   exposes pwmN and fanN_fault on all 8 channels, installed or not, and no
-  longer fakes a tach through fanN_input. The xreg fanN-installed lines
-  exist, the fanN-fail lines and gpio-keys-polled are gone, and fansensor
-  holds the installed lines of the 7 configured fans as active-high inputs.
+  longer fakes a tach through fanN_input. pwmN_enable follows the hwmon ABI:
+  it reads 1 (manual control) even with the host off. The xreg
+  fanN-installed lines exist, the fanN-fail lines and gpio-keys-polled are
+  gone, and fansensor holds the installed lines of the 7 configured fans as
+  active-high inputs.
 
 defaults:
   transport: &bmc_ssh
@@ -28,6 +30,22 @@ stages:
             H=${N%/name}; echo "hwmon: $H"; OK=true
             for C in 1 2 3 4 5 6 7 8; do
               if [ -e "$H/pwm$C" ]; then echo "pwm$C present"; else echo "FAIL: pwm$C missing"; OK=false; fi
+            done
+            $OK
+      - cmd: shell
+        name: pwm1_enable to pwm8_enable read 1 and accept 1, host off
+        transport: *bmc_ssh
+        options:
+          timeout: 10s
+        parameters:
+          command: |
+            N=$(grep -lx hpe_gxp_fan_ctrl /sys/class/hwmon/hwmon*/name) || exit 1
+            H=${N%/name}; OK=true
+            for C in 1 2 3 4 5 6 7 8; do
+              F=$H/pwm${C}_enable
+              echo "pwm${C}_enable=$(cat $F) mode=$(stat -c %a $F)"
+              [ "$(cat $F)" = 1 ] || { echo "FAIL: pwm${C}_enable does not read 1"; OK=false; }
+              echo 1 > $F || { echo "FAIL: pwm${C}_enable rejects 1"; OK=false; }
             done
             $OK
       - cmd: shell
