@@ -1,0 +1,141 @@
+From 2f3ce41948d15d2f56d2778ee472ce050b619aeb Mon Sep 17 00:00:00 2001
+From: Pedro Maione <pedro.maione@9elements.com>
+Date: Mon, 2 Mar 2026 18:01:17 -0300
+Subject: [PATCH] misc: amd-sbi: sbtsi: add regulator supply and probe deferral
+ support
+
+Add optional "sbtsi-supply" regulator support. Probe is deferred if
+the supply is present but not yet enabled, or if the I2C bus is not
+yet responsive (-ETIMEDOUT, -ENXIO, -ENODEV).
+
+Introduce sbtsi_powered() helper to guard the hwmon read and write
+paths when the supply is present but disabled.
+
+Upstream-Status: Pending
+
+Signed-off-by: Pedro Maione <pedro.maione@9elements.com>
+---
+ drivers/hwmon/sbtsi_temp.c |  7 +++++++
+ drivers/misc/amd-sbi/tsi.c | 29 +++++++++++++++++++++++++++--
+ include/linux/misc/tsi.h   | 11 +++++++++++
+ 3 files changed, 45 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/hwmon/sbtsi_temp.c b/drivers/hwmon/sbtsi_temp.c
+index 11c8108d69b2..cd48ca4b182b 100644
+--- a/drivers/hwmon/sbtsi_temp.c
++++ b/drivers/hwmon/sbtsi_temp.c
+@@ -102,6 +102,10 @@ static int sbtsi_read(struct device *dev, enum hwmon_sensor_types type,
+ 
+ 	switch (attr) {
+ 	case hwmon_temp_input:
++		if (!sbtsi_powered(data)) {
++			*val = 0;
++			return 0;
++		}
+ 		if (data->read_order)
+ 			err = sbtsi_temp_read(data,
+ 					      SBTSI_REG_TEMP_DEC, SBTSI_REG_TEMP_INT,
+@@ -148,6 +152,9 @@ static int sbtsi_write(struct device *dev, enum hwmon_sensor_types type,
+ 	int reg_int, reg_dec;
+ 	u8 temp_int, temp_dec;
+ 
++	if (!sbtsi_powered(data))
++		return -EACCES;
++
+ 	switch (attr) {
+ 	case hwmon_temp_max:
+ 		reg_int = SBTSI_REG_TEMP_HIGH_INT;
+diff --git a/drivers/misc/amd-sbi/tsi.c b/drivers/misc/amd-sbi/tsi.c
+index f06f417f451c..76c3dcc69af5 100644
+--- a/drivers/misc/amd-sbi/tsi.c
++++ b/drivers/misc/amd-sbi/tsi.c
+@@ -109,8 +109,16 @@ static int sbtsi_probe_common(struct device *dev, struct sbtsi_data *data)
+ 		return err;
+ 
+ 	err = sbtsi_xfer(data, SBTSI_REG_CONFIG, &val, true);
+-	if (err)
+-		return err;
++	if (err) {
++		/* The bus may not be responsive yet, e.g. host still powering up */
++		if (err == -ETIMEDOUT || err == -ENXIO || err == -ENODEV)
++			return dev_err_probe(dev, -EPROBE_DEFER,
++					     "bus not ready (err=%d), deferring\n",
++					     err);
++
++		return dev_err_probe(dev, err,
++				     "failed to read config register\n");
++	}
+ 
+ 	data->ext_range_mode = FIELD_GET(BIT(SBTSI_CONFIG_EXT_RANGE_SHIFT), val);
+ 	data->read_order = FIELD_GET(BIT(SBTSI_CONFIG_READ_ORDER_SHIFT), val);
+@@ -130,12 +138,29 @@ static int sbtsi_probe_common(struct device *dev, struct sbtsi_data *data)
+ static int sbtsi_i2c_probe(struct i2c_client *client)
+ {
+ 	struct device *dev = &client->dev;
++	struct regulator *supply;
+ 	struct sbtsi_data *data;
+ 
++	supply = devm_regulator_get_optional(dev, "sbtsi");
++	if (IS_ERR(supply)) {
++		if (PTR_ERR(supply) != -ENODEV)
++			return dev_err_probe(dev, PTR_ERR(supply),
++					     "failed to get sbtsi supply\n");
++
++		supply = NULL;
++	}
++
++	if (supply && !regulator_is_enabled(supply)) {
++		dev_info(dev, "sbtsi-supply not enabled, deferring probe\n");
++		return -EPROBE_DEFER;
++	}
++
+ 	data = kzalloc_obj(*data);
+ 	if (!data)
+ 		return -ENOMEM;
+ 
++	data->supply = supply;
++
+ 	data->is_i3c = false;
+ 	data->client = client;
+ 
+diff --git a/include/linux/misc/tsi.h b/include/linux/misc/tsi.h
+index 5273c44688f0..18d64270fc5f 100644
+--- a/include/linux/misc/tsi.h
++++ b/include/linux/misc/tsi.h
+@@ -14,6 +14,7 @@
+ #include <linux/kref.h>
+ #include <linux/miscdevice.h>
+ #include <linux/mutex.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/types.h>
+ 
+ /**
+@@ -23,6 +24,7 @@
+  * @sbtsi_misc_dev: miscdevice exposing ioctl interface at /dev/sbtsi-<addr>
+  * @lock:           mutex protecting concurrent access to the device
+  * @kref:      reference count; keeps @sbtsi_data alive while misc fds are open
++ * @supply:	optional supply gating the SB-TSI interface, NULL if absent
+  * @dev_addr:	I2C/I3C device address, used as the auxiliary device instance id
+  *		and name the misc device node
+  * @ext_range_mode:	sensor uses extended temperature range
+@@ -38,6 +40,7 @@ struct sbtsi_data {
+ 	struct miscdevice sbtsi_misc_dev;
+ 	struct mutex lock;	/* protects concurrent access to the device */
+ 	struct kref kref;
++	struct regulator *supply;
+ 	u8 dev_addr;
+ 	bool ext_range_mode;
+ 	bool read_order;
+@@ -69,4 +72,12 @@ DEFINE_GUARD(sbtsi, struct sbtsi_data *, mutex_lock(&_T->lock),
+  */
+ int sbtsi_xfer(struct sbtsi_data *data, u8 reg, u8 *val, bool is_read);
+ 
++static inline bool sbtsi_powered(struct sbtsi_data *data)
++{
++	if (!data->supply)
++		return true;
++
++	return regulator_is_enabled(data->supply) > 0;
++}
++
+ #endif /* _LINUX_MISC_TSI_H_ */

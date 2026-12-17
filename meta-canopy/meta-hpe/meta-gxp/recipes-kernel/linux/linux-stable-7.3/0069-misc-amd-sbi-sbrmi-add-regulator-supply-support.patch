@@ -1,0 +1,54 @@
+From 9491aa63fc2da96dcac920fb5e8aee2340f23335 Mon Sep 17 00:00:00 2001
+From: Pedro Maione <pedro.maione@9elements.com>
+Date: Mon, 2 Mar 2026 19:36:34 -0300
+Subject: [PATCH] misc: amd-sbi: sbrmi: add regulator supply support
+
+Add optional "sbrmi-supply" regulator support. Probe is deferred if
+the supply is present but not yet enabled. The check is done before
+the first transaction on the bus.
+
+Upstream-Status: Pending
+
+Signed-off-by: Pedro Maione <pedro.maione@9elements.com>
+---
+ drivers/misc/amd-sbi/rmi-i2c.c | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/drivers/misc/amd-sbi/rmi-i2c.c b/drivers/misc/amd-sbi/rmi-i2c.c
+index 463a9a757464..036cebe828aa 100644
+--- a/drivers/misc/amd-sbi/rmi-i2c.c
++++ b/drivers/misc/amd-sbi/rmi-i2c.c
+@@ -16,6 +16,7 @@
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/regmap.h>
++#include <linux/regulator/consumer.h>
+ #include "rmi-core.h"
+ 
+ #define REV_TWO_BYTE_ADDR	0x21
+@@ -100,9 +101,25 @@ static struct regmap_config sbrmi_regmap_config_ext = {
+ static int sbrmi_i2c_probe(struct i2c_client *client)
+ {
+ 	struct device *dev = &client->dev;
++	struct regulator *supply;
+ 	struct regmap *regmap;
+ 	int rev, ret;
+ 
++	/* The regulator is an optional property */
++	supply = devm_regulator_get_optional(dev, "sbrmi");
++	if (IS_ERR(supply)) {
++		if (PTR_ERR(supply) != -ENODEV)
++			return dev_err_probe(dev, PTR_ERR(supply),
++					     "failed to get sbrmi supply\n");
++
++		supply = NULL;
++	}
++
++	if (supply && !regulator_is_enabled(supply)) {
++		dev_info(dev, "sbrmi-supply not enabled, deferring probe\n");
++		return -EPROBE_DEFER;
++	}
++
+ 	regmap = devm_regmap_init_i2c(client, &sbrmi_regmap_config);
+ 	if (IS_ERR(regmap))
+ 		return PTR_ERR(regmap);

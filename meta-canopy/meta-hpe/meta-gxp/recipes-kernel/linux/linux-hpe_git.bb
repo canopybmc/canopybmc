@@ -1,9 +1,9 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/linux-hpe:"
-FILESEXTRAPATHS:prepend := "${THISDIR}/linux-stable-6.18:"
+FILESEXTRAPATHS:prepend := "${THISDIR}/linux-stable-7.3:"
 
-KBRANCH = "dev-6.18"
-LINUX_VERSION = "6.18.67"
-SRCREV = "9c765be9e7eb8db6d90ce8e4dce8859782a543ba"
+KBRANCH = "dev-7.3"
+LINUX_VERSION = "7.3.9"
+SRCREV = "0d39a5db708b79b5326fa2a6a2e3f3cdbf4fa76b"
 
 require linux-hpe.inc
 
@@ -80,9 +80,9 @@ SRC_URI:append = " \
     file://0063-hwmon-gxp-fan-ctrl-restore-fan-speed-on-kernel-panic.patch \
     file://0065-ARM-dts-hpe-gxp-add-mmio-mux-for-i2c-bus-mux-select-.patch \
     file://0066-hwmon-add-HPE-GXP-PSU-driver.patch \
-    file://0068-hwmon-sbtsi_temp-add-regulator-supply-and-probe-defe.patch \
-    file://0069-misc-sbrmi-add-regulator-supply-support.patch \
-    file://0070-misc-amd-sbi-add-SB-RMI-revision-0x21-Turin-protocol.patch \
+    file://0068-misc-amd-sbi-sbtsi-add-regulator-supply-and-probe-de.patch \
+    file://0069-misc-amd-sbi-sbrmi-add-regulator-supply-support.patch \
+    file://0070-misc-amd-sbi-sbrmi-probe-Turin-safely-and-tolerate-l.patch \
     file://0071-dt-bindings-soc-hpe-add-GXP-I2C-passthrough-binding.patch \
     file://0072-soc-hpe-add-GXP-I2C-passthrough-driver.patch \
     file://0073-ARM-dts-hpe-gxp-add-I2C-passthrough-node.patch \

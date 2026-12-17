@@ -1,0 +1,181 @@
+From 93a80dce71aa5e6dbf7c80f2b4b06af1a4cc21fc Mon Sep 17 00:00:00 2001
+From: Pedro Maione <pedro.maione@9elements.com>
+Date: Tue, 3 Mar 2026 13:38:22 -0300
+Subject: [PATCH] misc: amd-sbi: sbrmi: probe Turin safely and tolerate late
+ firmware
+
+Turin processors implement APML SB-RMI rev 0x21, which uses a 16-bit
+I2C register address space. The upstream driver detects this by
+reading the revision register with a 1-byte address first, but issuing
+a 1-byte address transaction on a Turin device can cause an
+unrecoverable error requiring a system reboot.
+
+Try the 16-bit path first instead, with up to SBRMI_REV_RETRIES (5)
+attempts to tolerate slow firmware init, and only fall back to the
+8-bit regmap if the revision read fails or does not report rev 0x21 or
+later. Defer the probe if the revision cannot be read at all.
+
+Don't fail the probe if the maximum power limit cannot be read, as the
+firmware might not be ready yet. Populate the cache on the first hwmon
+access instead, before power_cap_max is reported or a power cap is
+clamped against it.
+
+Tested on DL365:
+
+```
+root@hpe-proliant-g11:~# dmesg | grep -i sbr
+[    2.851824] sbrmi-i2c 42-0038: sbrmi-supply not enabled, deferring probe
+[    2.872904] sbrmi-i2c 43-003c: sbrmi-supply not enabled, deferring probe
+root@hpe-proliant-g11:~# cat /sys/bus/i2c/devices/43-003c/hwmon/hwmon5/power1_input
+53625000
+root@hpe-proliant-g11:~# cat /sys/bus/i2c/devices/43-003c/hwmon/hwmon5/power1_cap
+155000000
+root@hpe-proliant-g11:~# cat /sys/bus/i2c/devices/43-003c/hwmon/hwmon5/power1_cap_max
+155000000
+root@hpe-proliant-g11:~# ls /dev/sbrmi-*
+/dev/sbrmi-3c
+```
+
+Upstream-Status: Pending
+
+Signed-off-by: Pedro Maione <pedro.maione@9elements.com>
+---
+ drivers/misc/amd-sbi/rmi-hwmon.c | 26 +++++++++++++++++++++-
+ drivers/misc/amd-sbi/rmi-i2c.c   | 37 +++++++++++++++++++++++++++++---
+ 2 files changed, 59 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/misc/amd-sbi/rmi-hwmon.c b/drivers/misc/amd-sbi/rmi-hwmon.c
+index f4f015605daa..c56788980354 100644
+--- a/drivers/misc/amd-sbi/rmi-hwmon.c
++++ b/drivers/misc/amd-sbi/rmi-hwmon.c
+@@ -12,6 +12,25 @@
+ /* Do not allow setting negative power limit */
+ #define SBRMI_PWR_MIN  0
+ 
++/* The max power limit is not cached at probe if the firmware isn't ready */
++static int sbrmi_cache_pwr_limit_max(struct sbrmi_data *data)
++{
++	struct apml_mbox_msg msg = { 0 };
++	int ret;
++
++	if (data->pwr_limit_max)
++		return 0;
++
++	msg.cmd = SBRMI_READ_PKG_MAX_PWR_LIMIT;
++	ret = rmi_mailbox_xfer(data, &msg);
++	if (ret < 0)
++		return ret;
++
++	data->pwr_limit_max = msg.mb_in_out;
++
++	return 0;
++}
++
+ static int sbrmi_read(struct device *dev, enum hwmon_sensor_types type,
+ 		      u32 attr, int channel, long *val)
+ {
+@@ -35,8 +54,8 @@ static int sbrmi_read(struct device *dev, enum hwmon_sensor_types type,
+ 		ret = rmi_mailbox_xfer(data, &msg);
+ 		break;
+ 	case hwmon_power_cap_max:
++		ret = sbrmi_cache_pwr_limit_max(data);
+ 		msg.mb_in_out = data->pwr_limit_max;
+-		ret = 0;
+ 		break;
+ 	default:
+ 		return -EINVAL;
+@@ -53,12 +72,17 @@ static int sbrmi_write(struct device *dev, enum hwmon_sensor_types type,
+ {
+ 	struct sbrmi_data *data = dev_get_drvdata(dev);
+ 	struct apml_mbox_msg msg = { 0 };
++	int ret;
+ 
+ 	if (!data)
+ 		return -ENODEV;
+ 
+ 	if (type != hwmon_power && attr != hwmon_power_cap)
+ 		return -EINVAL;
++
++	ret = sbrmi_cache_pwr_limit_max(data);
++	if (ret < 0)
++		return ret;
+ 	/*
+ 	 * hwmon power attributes are in microWatt
+ 	 * mailbox read/write is in mWatt
+diff --git a/drivers/misc/amd-sbi/rmi-i2c.c b/drivers/misc/amd-sbi/rmi-i2c.c
+index 036cebe828aa..e055d82c50b7 100644
+--- a/drivers/misc/amd-sbi/rmi-i2c.c
++++ b/drivers/misc/amd-sbi/rmi-i2c.c
+@@ -21,6 +21,9 @@
+ 
+ #define REV_TWO_BYTE_ADDR	0x21
+ 
++/* Revision read attempts with 2-byte addressing before falling back */
++#define SBRMI_REV_RETRIES	5
++
+ static int sbrmi_enable_alert(struct sbrmi_data *data)
+ {
+ 	int ctrl, ret;
+@@ -72,10 +75,13 @@ static int sbrmi_common_probe(struct device *dev, struct regmap *regmap, uint8_t
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	/* Cache maximum power limit */
++	/*
++	 * Cache maximum power limit. The firmware might not be ready yet,
++	 * so don't fail the probe and retry on the first hwmon access.
++	 */
+ 	ret = sbrmi_get_max_pwr_limit(data);
+ 	if (ret < 0)
+-		return ret;
++		dev_dbg(dev, "failed to read max power limit: %d\n", ret);
+ 
+ 	data->dev_static_addr = address;
+ 
+@@ -104,6 +110,7 @@ static int sbrmi_i2c_probe(struct i2c_client *client)
+ 	struct regulator *supply;
+ 	struct regmap *regmap;
+ 	int rev, ret;
++	int i;
+ 
+ 	/* The regulator is an optional property */
+ 	supply = devm_regulator_get_optional(dev, "sbrmi");
+@@ -120,13 +127,37 @@ static int sbrmi_i2c_probe(struct i2c_client *client)
+ 		return -EPROBE_DEFER;
+ 	}
+ 
++	/*
++	 * There is no reliable way to detect the register address size.
++	 * Issuing a 1-byte address transaction to a Turin (revision 0x21)
++	 * device can cause an unrecoverable error that requires a host
++	 * reboot, so try 2-byte addressing first. Retry a few times to
++	 * tolerate slow firmware initialization.
++	 */
++	regmap = devm_regmap_init_i2c(client, &sbrmi_regmap_config_ext);
++	if (IS_ERR(regmap))
++		return PTR_ERR(regmap);
++
++	for (i = 0; i < SBRMI_REV_RETRIES; i++) {
++		ret = regmap_read(regmap, SBRMI_REV, &rev);
++		if (!ret)
++			break;
++		usleep_range(10000, 20000);
++	}
++
++	if (!ret && rev >= REV_TWO_BYTE_ADDR)
++		return sbrmi_common_probe(dev, regmap, client->addr);
++
++	/* Fall back to 1-byte register addressing */
+ 	regmap = devm_regmap_init_i2c(client, &sbrmi_regmap_config);
+ 	if (IS_ERR(regmap))
+ 		return PTR_ERR(regmap);
+ 
+ 	ret = regmap_read(regmap, SBRMI_REV, &rev);
+ 	if (ret)
+-		return ret;
++		return dev_err_probe(dev, -EPROBE_DEFER,
++				     "failed to read revision (err=%d), deferring\n",
++				     ret);
+ 
+ 	/*
+ 	 * For Turin and newer platforms, revision is 0x21 or later. This is

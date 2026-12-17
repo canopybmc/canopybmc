@@ -1,0 +1,214 @@
+From d3e4db92732b1e9446483f519536f3fec3c2f919 Mon Sep 17 00:00:00 2001
+From: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
+Date: Sun, 8 Feb 2026 22:20:50 +0100
+Subject: [PATCH] hwmon: gxp-fan-ctrl: use syscon phandles for XREG and FN2
+
+Restore fan install/fail and power status reporting, which upstream
+removed together with the pl and fn2 register regions, using syscon
+regmap lookups via the hpe,xreg and hpe,fn2 phandles, matching the HPE
+reference driver. Read fan install status from XREG offset 0x78 and
+power state from FN2 SEVSTAT at offset 0x70 via regmap.
+
+Upstream-Status: Pending
+
+Signed-off-by: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
+Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
+---
+ drivers/hwmon/Kconfig        |   2 +
+ drivers/hwmon/gxp-fan-ctrl.c | 111 +++++++++++++++++++++++++++++++++--
+ 2 files changed, 109 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/hwmon/Kconfig b/drivers/hwmon/Kconfig
+index fecff8610ea8..0cd048885230 100644
+--- a/drivers/hwmon/Kconfig
++++ b/drivers/hwmon/Kconfig
+@@ -806,6 +806,8 @@ config SENSORS_GPIO_FAN
+ config SENSORS_GXP_FAN_CTRL
+ 	tristate "HPE GXP fan controller"
+ 	depends on ARCH_HPE_GXP || COMPILE_TEST
++	select MFD_SYSCON
++	select REGMAP
+ 	help
+ 	  If you say yes here you get support for GXP fan control functionality.
+ 
+diff --git a/drivers/hwmon/gxp-fan-ctrl.c b/drivers/hwmon/gxp-fan-ctrl.c
+index 64f85d7e748e..2871eba27d52 100644
+--- a/drivers/hwmon/gxp-fan-ctrl.c
++++ b/drivers/hwmon/gxp-fan-ctrl.c
+@@ -1,16 +1,59 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+-/* Copyright (C) 2023 Hewlett-Packard Enterprise Development Company, L.P. */
++/* Copyright (C) 2022 Hewlett-Packard Enterprise Development Company, L.P. */
+ 
++#include <linux/bits.h>
+ #include <linux/err.h>
+ #include <linux/hwmon.h>
+ #include <linux/io.h>
++#include <linux/mfd/syscon.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/soc/hpe/gxp-regs.h>
++
++#define GXP_FAN_PWM_BASE	0x10
+ 
+ struct gxp_fan_ctrl_drvdata {
+ 	void __iomem	*base;
++	struct regmap	*xreg_map;
++	struct regmap	*fn2_map;
+ };
+ 
++static bool fan_installed(struct device *dev, int fan)
++{
++	struct gxp_fan_ctrl_drvdata *drvdata = dev_get_drvdata(dev);
++	unsigned int val;
++
++	regmap_read(drvdata->xreg_map, XREG_FAN_INSTALLED, &val);
++
++	return !!(val & BIT(fan + XREG_FAN1_8_INST_SHIFT));
++}
++
++static long fan_failed(struct device *dev, int fan)
++{
++	struct gxp_fan_ctrl_drvdata *drvdata = dev_get_drvdata(dev);
++	unsigned int val;
++
++	regmap_read(drvdata->xreg_map, XREG_FAN_FAIL_ID, &val);
++
++	return !!(val & GENMASK(fan * 2 + 1, fan * 2));
++}
++
++static long fan_enabled(struct device *dev, int fan)
++{
++	struct gxp_fan_ctrl_drvdata *drvdata = dev_get_drvdata(dev);
++	unsigned int val;
++
++	/*
++	 * Check the power status as if the platform is off the value
++	 * reported for the PWM will be incorrect. Report fan as
++	 * disabled.
++	 */
++	regmap_read(drvdata->fn2_map, FN2_SEVSTAT, &val);
++
++	return !!((val & FN2_SEVSTAT_PGOOD_STATE) && fan_installed(dev, fan));
++}
++
+ static int gxp_pwm_write(struct device *dev, u32 attr, int channel, long val)
+ {
+ 	struct gxp_fan_ctrl_drvdata *drvdata = dev_get_drvdata(dev);
+@@ -19,7 +62,7 @@ static int gxp_pwm_write(struct device *dev, u32 attr, int channel, long val)
+ 	case hwmon_pwm_input:
+ 		if (val > 255 || val < 0)
+ 			return -EINVAL;
+-		writeb(val, drvdata->base + channel);
++		writeb(val, drvdata->base + GXP_FAN_PWM_BASE + channel);
+ 		return 0;
+ 	default:
+ 		return -EOPNOTSUPP;
+@@ -37,11 +80,38 @@ static int gxp_fan_ctrl_write(struct device *dev, enum hwmon_sensor_types type,
+ 	}
+ }
+ 
++static int gxp_fan_read(struct device *dev, u32 attr, int channel, long *val)
++{
++	switch (attr) {
++	case hwmon_fan_enable:
++		*val = fan_enabled(dev, channel);
++		return 0;
++	case hwmon_fan_fault:
++		*val = fan_failed(dev, channel);
++		return 0;
++	default:
++		return -EOPNOTSUPP;
++	}
++}
++
+ static int gxp_pwm_read(struct device *dev, u32 attr, int channel, long *val)
+ {
+ 	struct gxp_fan_ctrl_drvdata *drvdata = dev_get_drvdata(dev);
++	unsigned int reg;
+ 
+-	*val = readb(drvdata->base + channel);
++	/*
++	 * Check the power status of the platform. If the platform is off
++	 * the value reported for the PWM will be incorrect. In this case
++	 * report a PWM of zero.
++	 */
++
++	regmap_read(drvdata->fn2_map, FN2_SEVSTAT, &reg);
++
++	if (reg & FN2_SEVSTAT_PGOOD_STATE)
++		*val = fan_installed(dev, channel) ?
++			readb(drvdata->base + GXP_FAN_PWM_BASE + channel) : 0;
++	else
++		*val = 0;
+ 
+ 	return 0;
+ }
+@@ -50,6 +120,8 @@ static int gxp_fan_ctrl_read(struct device *dev, enum hwmon_sensor_types type,
+ 			     u32 attr, int channel, long *val)
+ {
+ 	switch (type) {
++	case hwmon_fan:
++		return gxp_fan_read(dev, attr, channel, val);
+ 	case hwmon_pwm:
+ 		return gxp_pwm_read(dev, attr, channel, val);
+ 	default:
+@@ -64,6 +136,16 @@ static umode_t gxp_fan_ctrl_is_visible(const void *_data,
+ 	umode_t mode = 0;
+ 
+ 	switch (type) {
++	case hwmon_fan:
++		switch (attr) {
++		case hwmon_fan_enable:
++		case hwmon_fan_fault:
++			mode = 0444;
++			break;
++		default:
++			break;
++		}
++		break;
+ 	case hwmon_pwm:
+ 		switch (attr) {
+ 		case hwmon_pwm_input:
+@@ -87,6 +169,15 @@ static const struct hwmon_ops gxp_fan_ctrl_ops = {
+ };
+ 
+ static const struct hwmon_channel_info * const gxp_fan_ctrl_info[] = {
++	HWMON_CHANNEL_INFO(fan,
++			   HWMON_F_FAULT | HWMON_F_ENABLE,
++			   HWMON_F_FAULT | HWMON_F_ENABLE,
++			   HWMON_F_FAULT | HWMON_F_ENABLE,
++			   HWMON_F_FAULT | HWMON_F_ENABLE,
++			   HWMON_F_FAULT | HWMON_F_ENABLE,
++			   HWMON_F_FAULT | HWMON_F_ENABLE,
++			   HWMON_F_FAULT | HWMON_F_ENABLE,
++			   HWMON_F_FAULT | HWMON_F_ENABLE),
+ 	HWMON_CHANNEL_INFO(pwm,
+ 			   HWMON_PWM_INPUT,
+ 			   HWMON_PWM_INPUT,
+@@ -116,11 +207,23 @@ static int gxp_fan_ctrl_probe(struct platform_device *pdev)
+ 	if (!drvdata)
+ 		return -ENOMEM;
+ 
+-	drvdata->base = devm_platform_get_and_ioremap_resource(pdev, 0, NULL);
++	drvdata->base = devm_platform_ioremap_resource(pdev, 0);
+ 	if (IS_ERR(drvdata->base))
+ 		return dev_err_probe(dev, PTR_ERR(drvdata->base),
+ 				     "failed to map base\n");
+ 
++	drvdata->xreg_map = syscon_regmap_lookup_by_phandle(dev->of_node,
++							    "hpe,xreg");
++	if (IS_ERR(drvdata->xreg_map))
++		return dev_err_probe(dev, PTR_ERR(drvdata->xreg_map),
++				     "failed to find hpe,xreg syscon\n");
++
++	drvdata->fn2_map = syscon_regmap_lookup_by_phandle(dev->of_node,
++							   "hpe,fn2");
++	if (IS_ERR(drvdata->fn2_map))
++		return dev_err_probe(dev, PTR_ERR(drvdata->fn2_map),
++				     "failed to find hpe,fn2 syscon\n");
++
+ 	hwmon_dev = devm_hwmon_device_register_with_info(&pdev->dev,
+ 							 "hpe_gxp_fan_ctrl",
+ 							 drvdata,
