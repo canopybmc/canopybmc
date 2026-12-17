@@ -49,11 +49,11 @@ pre-stage:
 
   - cmd: shell
     name: Wait for BMC ready
-    transport: &bmc_ssh
+    transport:
       proto: ssh
       options:
         host: "[[attributes.BMC]]"
-        user: root
+        user: "[[attributes.BMCUser]]"
         password: "[[attributes.BMCPassword]]"
     options:
       timeout: 5m
