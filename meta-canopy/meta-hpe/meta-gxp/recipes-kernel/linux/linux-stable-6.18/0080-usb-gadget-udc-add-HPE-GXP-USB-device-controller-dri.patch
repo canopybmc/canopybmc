@@ -13,9 +13,10 @@ The driver is used together with USB configfs gadget to provide HID
 
 Includes a connect-retry mechanism: after pullup, the driver checks
 whether the host has enumerated the device. If not, it toggles the
-connect bit and retries up to 24 times at 5-second intervals. This
-handles the common case where the BMC boots before the host USB
-controller is ready.
+connect bit every 5 seconds, and every 10 seconds after 24 tries,
+until the host enables the port. The retries cover a BMC that boots
+before the host USB controller is ready, and a host POST that needs
+more than two minutes to reach USB enumeration.
 
 Based on the upstream submission by Richard Yu:
 https://lore.kernel.org/linux-arm-kernel/20221103160625.15574-2-richard.yu@hpe.com/
@@ -29,8 +30,8 @@ Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
 ---
  drivers/usb/gadget/udc/Kconfig   |    7 +
  drivers/usb/gadget/udc/Makefile  |    1 +
- drivers/usb/gadget/udc/gxp_udc.c | 1264 ++++++++++++++++++++++++++++++
- 3 files changed, 1272 insertions(+)
+ drivers/usb/gadget/udc/gxp_udc.c | 1278 ++++++++++++++++++++++++++++++
+ 3 files changed, 1286 insertions(+)
  create mode 100644 drivers/usb/gadget/udc/gxp_udc.c
 
 diff --git a/drivers/usb/gadget/udc/Kconfig b/drivers/usb/gadget/udc/Kconfig
@@ -65,10 +66,10 @@ index 1b9b1a4f9c57..51df0f39843d 100644
  obj-$(CONFIG_USB_ASPEED_VHUB)	+= aspeed-vhub/
 diff --git a/drivers/usb/gadget/udc/gxp_udc.c b/drivers/usb/gadget/udc/gxp_udc.c
 new file mode 100644
-index 000000000000..19c2c3879e36
+index 000000000000..816b0f522342
 --- /dev/null
 +++ b/drivers/usb/gadget/udc/gxp_udc.c
-@@ -0,0 +1,1264 @@
+@@ -0,0 +1,1278 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +/* Copyright (C) 2022 Hewlett-Packard Enterprise Development Company, L.P. */
 +
@@ -156,6 +157,7 @@ index 000000000000..19c2c3879e36
 +
 +#define GXP_UDC_CONNECT_RETRY_MS	5000
 +#define GXP_UDC_CONNECT_MAX_RETRIES	24
++#define GXP_UDC_CONNECT_SLOW_RETRY_MS	10000
 +#define GXP_UDC_IRQ_MAX_ITERATIONS	100
 +#define GXP_UDC_WATCHDOG_MS		10000
 +#define GXP_UDC_UNMASK_MS		1000
@@ -206,7 +208,7 @@ index 000000000000..19c2c3879e36
 +	spinlock_t lock;
 +	struct delayed_work connect_work;
 +	unsigned int connect_retries;
-+	/* EVDIEN bits masked by the IRQ storm guard, re-enabled by unmask_work */
++	/* EVDIEN bits the IRQ handler masked as stuck, unmask_work sets them again */
 +	u32 masked_events;
 +	struct delayed_work unmask_work;
 +};
@@ -731,6 +733,25 @@ index 000000000000..19c2c3879e36
 +	return 0;
 +}
 +
++/*
++ * This is a workaround for a fail in the ASIC design. The virtual devices
++ * sit behind a USB host controller that only exists in the host's PCIe
++ * function. Apparently this piece of glued IPs has no access to VBUS and
++ * gets no signal or interrupt when the host resets said controller, stops
++ * it or hands the port to the companion controller. PORTEN_CHANGE does not
++ * fire on that handover either. After a host reboot, the host does not see
++ * the device again until the connect bit is cleared and set.
++ *
++ * Instead (and this is apparently "intended"), they advise you to retry the
++ * connect until it works. What in the actual f...????
++ *
++ * So we can't report the host through usb_udc_vbus_handler() and set the
++ * connect bit once like a UDC with VBUS does. We poll. While the port is
++ * disabled, clear and set the connect bit every 5 seconds, and every 10
++ * seconds after 24 tries, until the host enables the port. Host POST can
++ * take minutes, so there is no limit. While the port is enabled, check
++ * every 10 seconds whether it was disabled without an interrupt.
++ */
 +static void gxp_udc_connect_retry_work(struct work_struct *work)
 +{
 +	struct gxp_udc_drvdata *drvdata =
@@ -748,10 +769,6 @@ index 000000000000..19c2c3879e36
 +
 +	evdcs = readl(drvdata->base + EVDCS);
 +	if (evdcs & EVDCS_PORTENABLESTS) {
-+		/* Port is enabled -- stay alive as watchdog to
-+		 * detect EHCI handoff (VUHC does not generate
-+		 * PORTEN_CHANGE on port ownership changes).
-+		 */
 +		drvdata->connect_retries = 0;
 +		spin_unlock_irqrestore(&drvdata->lock, flags);
 +		schedule_delayed_work(&drvdata->connect_work,
@@ -759,22 +776,18 @@ index 000000000000..19c2c3879e36
 +		return;
 +	}
 +
-+	if (drvdata->connect_retries >= GXP_UDC_CONNECT_MAX_RETRIES) {
-+		spin_unlock_irqrestore(&drvdata->lock, flags);
-+		dev_warn(&drvdata->pdev->dev,
-+			 "vdev%d: host did not enumerate after %d retries\n",
-+			 drvdata->vdevnum, GXP_UDC_CONNECT_MAX_RETRIES);
-+		return;
-+	}
-+
 +	if (drvdata->connect_retries == 0)
 +		dev_info(&drvdata->pdev->dev,
 +			 "port disabled, restarting enumeration\n");
-+	drvdata->connect_retries++;
-+	dev_dbg(&drvdata->pdev->dev,
-+		"vdev%d: connect retry %d/%d\n",
-+		drvdata->vdevnum, drvdata->connect_retries,
-+		GXP_UDC_CONNECT_MAX_RETRIES);
++	else if (drvdata->connect_retries == GXP_UDC_CONNECT_MAX_RETRIES)
++		dev_info(&drvdata->pdev->dev,
++			 "vdev%d: host did not enumerate after %d retries, retrying every %d s\n",
++			 drvdata->vdevnum, GXP_UDC_CONNECT_MAX_RETRIES,
++			 GXP_UDC_CONNECT_SLOW_RETRY_MS / 1000);
++	if (drvdata->connect_retries <= GXP_UDC_CONNECT_MAX_RETRIES)
++		drvdata->connect_retries++;
++	dev_dbg(&drvdata->pdev->dev, "vdev%d: connect retry %d\n",
++		drvdata->vdevnum, drvdata->connect_retries);
 +
 +	gxp_udc_disconnect(drvdata);
 +
@@ -795,13 +808,15 @@ index 000000000000..19c2c3879e36
 +		return;
 +	}
 +
-+	/* Full reconnect -- EP0 init, FEMAP, interrupts */
++	/* Set up EP0, the endpoint map and the interrupts again */
 +	gxp_udc_connect(drvdata);
 +	spin_unlock_irqrestore(&drvdata->lock, flags);
 +
-+	/* Schedule another check */
 +	schedule_delayed_work(&drvdata->connect_work,
-+			      msecs_to_jiffies(GXP_UDC_CONNECT_RETRY_MS));
++			      msecs_to_jiffies(drvdata->connect_retries >
++					       GXP_UDC_CONNECT_MAX_RETRIES ?
++					       GXP_UDC_CONNECT_SLOW_RETRY_MS :
++					       GXP_UDC_CONNECT_RETRY_MS));
 +}
 +
 +static void gxp_udc_unmask_work(struct work_struct *work)
@@ -830,7 +845,7 @@ index 000000000000..19c2c3879e36
 +		drvdata->connect_retries = 0;
 +		spin_unlock_irqrestore(&drvdata->lock, flags);
 +
-+		/* Schedule connect check — host may not be ready yet */
++		/* The host may not be ready yet, see the retry work */
 +		schedule_delayed_work(&drvdata->connect_work,
 +				      msecs_to_jiffies(GXP_UDC_CONNECT_RETRY_MS));
 +	} else {
