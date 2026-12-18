@@ -49,8 +49,8 @@ Change-Id: Ifd0fa059d7b4b597d860bb0f9509282f6202f372
 Signed-off-by: Alexander Hansen <alexander.hansen@9elements.com>
 ---
  configurations/hpe/dl360g11_baseboard.json | 1 +
- schemas/firmware.json                      | 6 ++++++
- 2 files changed, 7 insertions(+)
+ schemas/firmware.json                      | 5 +++++
+ 2 files changed, 6 insertions(+)
 
 diff --git a/configurations/hpe/dl360g11_baseboard.json b/configurations/hpe/dl360g11_baseboard.json
 index 5de50ef4..e56ae854 100644
@@ -68,15 +68,14 @@ diff --git a/schemas/firmware.json b/schemas/firmware.json
 index c9218116..c5f118fa 100644
 --- a/schemas/firmware.json
 +++ b/schemas/firmware.json
-@@ -102,6 +102,12 @@
+@@ -102,6 +102,11 @@
                      "description": "The index of the SPI device connected to that controller",
                      "type": "number"
                  },
 +                "Offset": {
 +                    "description": "The start of the MTD partition to update, in bytes from the beginning of the SPI flash. Omit to use the default MTD device selection.",
 +                    "type": "integer",
-+                    "minimum": 0,
-+                    "maximum": 18446744073709551615
++                    "minimum": 0
 +                },
                  "MuxOutputs": {
                      "$ref": "#/$defs/MuxOutputs"
