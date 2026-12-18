@@ -55,7 +55,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]"]
           expect:
             - regex: '"Model".*Gen11'
       - cmd: cmd
@@ -66,7 +66,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]"]
           expect:
             - regex: '"Manufacturer".*"Hewlett Packard Enterprise"'
       - cmd: cmd
@@ -77,7 +77,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]"]
           expect:
             - regex: '"SerialNumber": *"[^"][^"]*"'
       - cmd: cmd
@@ -88,20 +88,9 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]"]
           expect:
             - regex: '"PartNumber": *"[^"][^"]*"'
-      - cmd: cmd
-        name: Chassis AssetTag populated
-        transport: *local
-        options:
-          timeout: 30s
-          on-failure: continue
-        parameters:
-          executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis"]
-          expect:
-            - regex: '"AssetTag": *"[^"][^"]*"'
       - cmd: cmd
         name: ChassisType is RackMount
         transport: *local
@@ -110,7 +99,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]"]
           expect:
             - regex: '"ChassisType".*"RackMount"'
 
@@ -160,6 +149,82 @@ stages:
           args:
             - "-c"
             - "UUID=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Systems/system | grep -o '\"UUID\": *\"[^\"]*\"' | grep -o '[0-9a-fA-F-]*'); echo \"UUID=$UUID\"; test \"$UUID\" != '00000000-0000-0000-0000-000000000000' && test -n \"$UUID\""
+      - cmd: redfish
+        name: System AssetTag present
+        transport: *local
+        options:
+          timeout: 30s
+          on-failure: continue
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth:
+            user: root
+            password: "[[attributes.BMCPassword]]"
+          validate: inventory
+          inventory:
+            rules:
+              - path: /redfish/v1/Systems/system
+                prop: AssetTag
+                op: exists
+
+  - name: Asset Tag
+    steps:
+      - cmd: redfish
+        name: PATCH System AssetTag is shown on System
+        transport: *local
+        options:
+          timeout: 30s
+          on-failure: continue
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth:
+            user: root
+            password: "[[attributes.BMCPassword]]"
+          validate: request
+          request:
+            method: PATCH
+            path: /redfish/v1/Systems/system
+            body:
+              AssetTag: FWCI-TAG-01
+            status: [200, 204]
+            rules:
+              - path: /redfish/v1/Systems/system
+                prop: AssetTag
+                op: eq
+                value: FWCI-TAG-01
+      - cmd: cmd
+        name: AssetTag is persisted by settings-manager
+        transport: *bmc_ssh
+        options:
+          timeout: 30s
+          on-failure: continue
+        parameters:
+          executable: cat
+          args: [/var/lib/phosphor-settings-manager/settings/xyz/openbmc_project/inventory/system__]
+          expect:
+            - regex: 'FWCI-TAG-01'
+      - cmd: redfish
+        name: Reset System AssetTag to the default
+        transport: *local
+        options:
+          timeout: 30s
+        parameters:
+          host: "[[attributes.BMC]]"
+          auth:
+            user: root
+            password: "[[attributes.BMCPassword]]"
+          validate: request
+          request:
+            method: PATCH
+            path: /redfish/v1/Systems/system
+            body:
+              AssetTag: ""
+            status: [200, 204]
+            rules:
+              - path: /redfish/v1/Systems/system
+                prop: AssetTag
+                op: eq
+                value: ""
 
   - name: Boot Configuration
     steps:

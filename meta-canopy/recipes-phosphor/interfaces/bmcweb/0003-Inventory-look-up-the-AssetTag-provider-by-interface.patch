@@ -1,0 +1,301 @@
+From 8dda3ac8afd5492568f44f2caab863b732e2bf82 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Fri, 4 Dec 2026 13:42:07 +0100
+Subject: [PATCH] Inventory: look up the AssetTag provider by interface
+
+The ComputerSystem and Chassis handlers read AssetTag from the service
+that provides the inventory item. PATCH on ComputerSystem writes
+AssetTag to that service. On systems that use entity-manager, that
+service is entity-manager. entity-manager exposes AssetTag read-only
+from its JSON configuration, if at all.
+
+A persistent asset tag that users can set has to come from another
+service, for example phosphor-settings-manager or the AssetTag object
+that phosphor-inventory-manager creates. Such a service can't know the
+path that entity-manager gives the system object, because the path
+depends on the names in the configuration. The service uses the
+well-known path /xyz/openbmc_project/inventory/system instead. bmcweb
+never shows that value, and PATCH fails.
+
+Ask the mapper which service provides the AssetTag decorator on the
+inventory object, and use that service. For ComputerSystem, fall back
+to /xyz/openbmc_project/inventory/system if the object that implements
+xyz.openbmc_project.Inventory.Item.System has no AssetTag. GET still
+omits AssetTag when no service provides it. PATCH then returns
+PropertyNotWritable instead of an internal error.
+
+Tested: On AST2600 EVB with a settings-manager configuration on
+        /xyz/openbmc_project/inventory/system and a stub entity-manager
+        configuration for said model with Inventory.Item.System, the
+        asset tag was configurable, visible and stored in
+        settings-manager.
+
+Upstream-Status: Pending
+Change-Id: Ic57ca9adaa86900e54f719b6aff5bff2eb9bb3c2
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ redfish-core/include/utils/asset_utils.hpp | 98 ++++++++++++++++++++++
+ redfish-core/lib/chassis.hpp               | 23 +----
+ redfish-core/lib/systems.hpp               | 59 ++++++-------
+ 3 files changed, 126 insertions(+), 54 deletions(-)
+
+diff --git a/redfish-core/include/utils/asset_utils.hpp b/redfish-core/include/utils/asset_utils.hpp
+index 079b462b..bca584a0 100644
+--- a/redfish-core/include/utils/asset_utils.hpp
++++ b/redfish-core/include/utils/asset_utils.hpp
+@@ -14,10 +14,13 @@
+ #include <nlohmann/json.hpp>
+ #include <sdbusplus/unpack_properties.hpp>
+ 
++#include <array>
+ #include <functional>
+ #include <memory>
+ #include <ranges>
+ #include <string>
++#include <string_view>
++#include <utility>
+ 
+ namespace redfish
+ {
+@@ -105,5 +108,100 @@ inline void getAssetInfo(
+                         includeSparePartNumber, includeManufacturer));
+ }
+ 
++/**
++ * @brief Well-known inventory object of the system, which may carry the
++ * AssetTag of the system when the inventory item implementing
++ * xyz.openbmc_project.Inventory.Item.System does not.
++ */
++constexpr const char* systemInventoryPath =
++    "/xyz/openbmc_project/inventory/system";
++
++using AssetTagObjectCallback =
++    std::function<void(const std::string& service, const std::string& path)>;
++
++inline void getAssetTagObject(const std::string& dbusPath,
++                              const std::string& fallbackPath,
++                              AssetTagObjectCallback&& callback);
++
++inline void afterGetAssetTagObject(
++    const std::string& dbusPath, const std::string& fallbackPath,
++    AssetTagObjectCallback& callback, const boost::system::error_code& ec,
++    const dbus::utility::MapperGetObject& object)
++{
++    if (!ec && !object.empty())
++    {
++        callback(object.begin()->first, dbusPath);
++        return;
++    }
++    if (!fallbackPath.empty() && fallbackPath != dbusPath)
++    {
++        getAssetTagObject(fallbackPath, "", std::move(callback));
++        return;
++    }
++    callback("", "");
++}
++
++/**
++ * @brief Find the provider of the AssetTag of an inventory object
++ *
++ * The AssetTag decorator may be provided by a different service than the
++ * rest of the inventory object, e.g. by a settings service that persists a
++ * user-provided value, so look up its provider instead of assuming the
++ * service that provides the inventory item. If the object has no AssetTag,
++ * try fallbackPath instead. The callback gets empty strings if neither has
++ * one.
++ */
++inline void getAssetTagObject(const std::string& dbusPath,
++                              const std::string& fallbackPath,
++                              AssetTagObjectCallback&& callback)
++{
++    constexpr std::array<std::string_view, 1> interfaces = {
++        "xyz.openbmc_project.Inventory.Decorator.AssetTag"};
++    dbus::utility::getDbusObject(
++        dbusPath, interfaces,
++        std::bind_front(afterGetAssetTagObject, dbusPath, fallbackPath,
++                        std::move(callback)));
++}
++
++inline void afterGetAssetTag(
++    const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
++    const nlohmann::json::json_pointer& jsonKeyName,
++    const boost::system::error_code& ec, const std::string& assetTag)
++{
++    if (ec)
++    {
++        BMCWEB_LOG_ERROR("DBUS response error for AssetTag {}", ec.value());
++        messages::internalError(asyncResp->res);
++        return;
++    }
++    asyncResp->res.jsonValue[jsonKeyName] = assetTag;
++}
++
++/**
++ * @brief Fill in the AssetTag of an inventory object
++ *
++ * See getAssetTagObject() for how the provider is found. AssetTag is
++ * optional, so nothing is filled in if there is none.
++ */
++inline void getAssetTag(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
++                        const std::string& dbusPath,
++                        const std::string& fallbackPath,
++                        const nlohmann::json::json_pointer& jsonKeyName)
++{
++    getAssetTagObject(
++        dbusPath, fallbackPath,
++        [asyncResp,
++         jsonKeyName](const std::string& service, const std::string& path) {
++            if (service.empty())
++            {
++                return;
++            }
++            dbus::utility::getProperty<std::string>(
++                service, path,
++                "xyz.openbmc_project.Inventory.Decorator.AssetTag", "AssetTag",
++                std::bind_front(afterGetAssetTag, asyncResp, jsonKeyName));
++        });
++}
++
+ } // namespace asset_utils
+ } // namespace redfish
+diff --git a/redfish-core/lib/chassis.hpp b/redfish-core/lib/chassis.hpp
+index b8983d49..d40eda1f 100644
+--- a/redfish-core/lib/chassis.hpp
++++ b/redfish-core/lib/chassis.hpp
+@@ -658,8 +658,8 @@ inline void handleChassisGetSubTree(
+ 
+         const std::vector<std::string>& interfaces2 = connectionNames[0].second;
+ 
+-        const std::string assetTagInterface =
+-            "xyz.openbmc_project.Inventory.Decorator.AssetTag";
++        asset_utils::getAssetTag(asyncResp, path, "", "/AssetTag"_json_pointer);
++
+         const std::string replaceableInterface =
+             "xyz.openbmc_project.Inventory.Decorator.Replaceable";
+         const std::string revisionInterface =
+@@ -670,24 +670,7 @@ inline void handleChassisGetSubTree(
+ 
+         for (const auto& interface : interfaces2)
+         {
+-            if (interface == assetTagInterface)
+-            {
+-                dbus::utility::getProperty<std::string>(
+-                    connectionName, path, assetTagInterface, "AssetTag",
+-                    // ast-grep-ignore: long-lambda
+-                    [asyncResp, chassisId](const boost::system::error_code& ec2,
+-                                           const std::string& property) {
+-                        if (ec2)
+-                        {
+-                            BMCWEB_LOG_ERROR(
+-                                "DBus response error for AssetTag: {}", ec2);
+-                            messages::internalError(asyncResp->res);
+-                            return;
+-                        }
+-                        asyncResp->res.jsonValue["AssetTag"] = property;
+-                    });
+-            }
+-            else if (interface == replaceableInterface)
++            if (interface == replaceableInterface)
+             {
+                 dbus::utility::getProperty<bool>(
+                     connectionName, path, replaceableInterface, "HotPluggable",
+diff --git a/redfish-core/lib/systems.hpp b/redfish-core/lib/systems.hpp
+index 73f32b79..67b5aaf1 100644
+--- a/redfish-core/lib/systems.hpp
++++ b/redfish-core/lib/systems.hpp
+@@ -324,20 +324,6 @@ inline void afterGetInventory(
+                                          "BiosVersion", false);
+ }
+ 
+-inline void afterGetAssetTag(
+-    const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+-    const boost::system::error_code& ec, const std::string& value)
+-{
+-    if (ec)
+-    {
+-        // doesn't have to include this
+-        // interface
+-        return;
+-    }
+-
+-    asyncResp->res.jsonValue["AssetTag"] = value;
+-}
+-
+ inline void afterSystemGetSubTree(
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+     const boost::system::error_code& ec,
+@@ -408,12 +394,9 @@ inline void afterSystemGetSubTree(
+                             afterGetInventory(asyncResp, ec3, properties);
+                         });
+ 
+-                    dbus::utility::getProperty<std::string>(
+-                        connection.first, path,
+-                        "xyz.openbmc_project.Inventory.Decorator."
+-                        "AssetTag",
+-                        "AssetTag",
+-                        std::bind_front(afterGetAssetTag, asyncResp));
++                    asset_utils::getAssetTag(asyncResp, path,
++                                             asset_utils::systemInventoryPath,
++                                             "/AssetTag"_json_pointer);
+                 }
+             }
+         }
+@@ -1775,6 +1758,23 @@ inline void setBootProperties(
+     setBootEnable(asyncResp, computerSystemIndex, bootEnable);
+ }
+ 
++inline void afterGetAssetTagObjectForSet(
++    const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
++    const std::string& assetTag, const std::string& service,
++    const std::string& path)
++{
++    if (service.empty())
++    {
++        BMCWEB_LOG_DEBUG("No AssetTag provider for the system");
++        messages::propertyNotWritable(asyncResp->res, "AssetTag");
++        return;
++    }
++
++    setDbusProperty(asyncResp, "AssetTag", service, path,
++                    "xyz.openbmc_project.Inventory.Decorator.AssetTag",
++                    "AssetTag", assetTag);
++}
++
+ /**
+  * @brief Sets AssetTag
+  *
+@@ -1814,26 +1814,17 @@ inline void setAssetTag(const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+                 messages::internalError(asyncResp->res);
+                 return;
+             }
+-            if (subtree[0].first.empty() || subtree[0].second.size() != 1)
++            if (subtree[0].first.empty())
+             {
+                 BMCWEB_LOG_DEBUG("Asset Tag Set mapper error!");
+                 messages::internalError(asyncResp->res);
+                 return;
+             }
+ 
+-            const std::string& path = subtree[0].first;
+-            const std::string& service = subtree[0].second.begin()->first;
+-
+-            if (service.empty())
+-            {
+-                BMCWEB_LOG_DEBUG("Asset Tag Set service mapper error!");
+-                messages::internalError(asyncResp->res);
+-                return;
+-            }
+-
+-            setDbusProperty(asyncResp, "AssetTag", service, path,
+-                            "xyz.openbmc_project.Inventory.Decorator.AssetTag",
+-                            "AssetTag", assetTag);
++            asset_utils::getAssetTagObject(
++                subtree[0].first, asset_utils::systemInventoryPath,
++                std::bind_front(afterGetAssetTagObjectForSet, asyncResp,
++                                assetTag));
+         });
+ }
+ 
+-- 
+2.56.0
+

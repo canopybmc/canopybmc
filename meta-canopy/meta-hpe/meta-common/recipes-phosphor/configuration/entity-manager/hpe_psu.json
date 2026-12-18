@@ -29,13 +29,6 @@
                 "Name": "PSU_$ADDRESS - 87",
                 "PollRate": 10,
                 "PowerScaleFactor": 1,
-                "PresenceGpio": [
-                    {
-                        "Name": "INST_PSU$ADDRESS - 87",
-                        "Polarity": "Low"
-                    }
-                ],
-                "TempScaleFactor": 64,
                 "Thresholds": [
                     {
                         "Direction": "greater than",

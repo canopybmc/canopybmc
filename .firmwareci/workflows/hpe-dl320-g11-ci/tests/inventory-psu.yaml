@@ -41,7 +41,7 @@ stages:
           executable: sh
           args:
             - "-c"
-            - "DATA=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/Sensors); MISSING=''; for S in IINPUT_PSU1 IOUTPUT_PSU1 VINPUT_PSU1 VOUTPUT_PSU1 PINPUT_PSU1 POUTPUT_PSU1 TEMP1_PSU1 FAN1_PSU1; do echo \"$DATA\" | grep -q \"$S\" || MISSING=\"$MISSING $S\"; done; if [ -n \"$MISSING\" ]; then echo \"MISSING:$MISSING\"; exit 1; fi; echo 'All 8 PSU1 sensors present'"
+            - "DATA=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors); MISSING=''; for S in IINPUT_PSU1 IOUTPUT_PSU1 VINPUT_PSU1 VOUTPUT_PSU1 PINPUT_PSU1 POUTPUT_PSU1 TEMP1_PSU1 FAN1_PSU1; do echo \"$DATA\" | grep -q \"$S\" || MISSING=\"$MISSING $S\"; done; if [ -n \"$MISSING\" ]; then echo \"MISSING:$MISSING\"; exit 1; fi; echo 'All 8 PSU1 sensors present'"
 
   - name: PSU2 Power Readings
     steps:
@@ -53,7 +53,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/Sensors/power_PINPUT_PSU2"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors/power_PINPUT_PSU2"]
           expect:
             - regex: '"Reading": *([1-9][0-9]*\.?[0-9]*|0\.[0-9]*[1-9][0-9]*)'
       - cmd: cmd
@@ -64,7 +64,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/Sensors/power_POUTPUT_PSU2"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors/power_POUTPUT_PSU2"]
           expect:
             - regex: '"Reading": *([1-9][0-9]*\.?[0-9]*|0\.[0-9]*[1-9][0-9]*)'
 
@@ -78,7 +78,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/Sensors/voltage_VINPUT_PSU2"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors/voltage_VINPUT_PSU2"]
           expect:
             - regex: '"Reading": *(1[0-9][0-9]|2[0-4][0-9]|250)\.?[0-9]*'
       - cmd: cmd
@@ -89,7 +89,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/Sensors/voltage_VOUTPUT_PSU2"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors/voltage_VOUTPUT_PSU2"]
           expect:
             - regex: '"Reading": *(1[1-4])\.?[0-9]*'
 
@@ -103,7 +103,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/Sensors/power_PINPUT_PSU2"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors/power_PINPUT_PSU2"]
           expect:
             - regex: '"Health": *"OK"'
 
@@ -117,7 +117,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/PowerSubsystem/PowerSupplies/HPE_POWER_SUPPLY_1"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/PowerSubsystem/PowerSupplies/HPE_POWER_SUPPLY_1"]
           expect:
             - regex: '"Manufacturer": *"[^"][^"]*"'
       - cmd: cmd
@@ -128,7 +128,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/PowerSubsystem/PowerSupplies/HPE_POWER_SUPPLY_1"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/PowerSubsystem/PowerSupplies/HPE_POWER_SUPPLY_1"]
           expect:
             - regex: '"SerialNumber": *"[^"][^"]*"'
       - cmd: cmd
@@ -139,7 +139,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/PowerSubsystem/PowerSupplies/HPE_POWER_SUPPLY_1"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/PowerSubsystem/PowerSupplies/HPE_POWER_SUPPLY_1"]
           expect:
             - regex: '"PartNumber": *"[^"][^"]*"'
 
@@ -153,7 +153,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/PowerSubsystem/PowerSupplies/HPE_POWER_SUPPLY_2"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/PowerSubsystem/PowerSupplies/HPE_POWER_SUPPLY_2"]
           expect:
             - regex: '"Manufacturer": *"[^"][^"]*"'
       - cmd: cmd
@@ -164,7 +164,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/PowerSubsystem/PowerSupplies/HPE_POWER_SUPPLY_2"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/PowerSubsystem/PowerSupplies/HPE_POWER_SUPPLY_2"]
           expect:
             - regex: '"SerialNumber": *"[^"][^"]*"'
       - cmd: cmd
@@ -175,7 +175,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/PowerSubsystem/PowerSupplies/HPE_POWER_SUPPLY_2"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/PowerSubsystem/PowerSupplies/HPE_POWER_SUPPLY_2"]
           expect:
             - regex: '"PartNumber": *"[^"][^"]*"'
 
@@ -191,7 +191,7 @@ stages:
           executable: sh
           args:
             - "-c"
-            - "for S in power_PINPUT_PSU2 power_POUTPUT_PSU2 voltage_VINPUT_PSU2 voltage_VOUTPUT_PSU2; do READING=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/Sensors/$S | grep -o '\"Reading\": *[0-9.-]*' | head -1 | grep -o '[0-9.-]*$'); echo \"$S=$READING\"; test -n \"$READING\" || { echo \"FAIL: $S not found\"; exit 1; }; done"
+            - "for S in power_PINPUT_PSU2 power_POUTPUT_PSU2 voltage_VINPUT_PSU2 voltage_VOUTPUT_PSU2; do READING=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors/$S | grep -o '\"Reading\": *[0-9.-]*' | head -1 | grep -o '[0-9.-]*$'); echo \"$S=$READING\"; test -n \"$READING\" || { echo \"FAIL: $S not found\"; exit 1; }; done"
       - cmd: cmd
         name: PINPUT_PSU2 Health is OK
         transport: *local
@@ -200,7 +200,7 @@ stages:
           on-failure: continue
         parameters:
           executable: curl
-          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/Sensors/power_PINPUT_PSU2"]
+          args: [-sk, -u, "root:[[attributes.BMCPassword]]", "https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors/power_PINPUT_PSU2"]
           expect:
             - regex: '"Health": *"OK"'
   - name: BMC collection on failure

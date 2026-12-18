@@ -69,7 +69,7 @@ stages:
             echo "$P"; OK=true
             echo "$P" | grep -q '^as 7 ' || { echo "FAIL: expected 7 HPEFan configs"; OK=false; }
             for C in 1 2 3 4 5 6 7; do
-              echo "$P" | grep -q "\"/xyz/openbmc_project/inventory/system/chassis/chassis/Fan_$C\"" || { echo "FAIL: Fan_$C config missing"; OK=false; }
+              echo "$P" | grep -q "\"/xyz/openbmc_project/inventory/system/chassis/[[attributes.Chassis.Board]]/Fan_$C\"" || { echo "FAIL: Fan_$C config missing"; OK=false; }
             done
             $OK
       - cmd: shell
@@ -81,7 +81,7 @@ stages:
           command: |
             I=xyz.openbmc_project.Configuration.HPEFan.Presence; OK=true
             for C in 1 2 3 4 5 6 7; do
-              O=/xyz/openbmc_project/inventory/system/chassis/chassis/Fan_$C
+              O=/xyz/openbmc_project/inventory/system/chassis/[[attributes.Chassis.Board]]/Fan_$C
               P=$(busctl get-property xyz.openbmc_project.EntityManager $O $I PinName)
               M=$(busctl get-property xyz.openbmc_project.EntityManager $O $I MonitorType)
               Y=$(busctl get-property xyz.openbmc_project.EntityManager $O $I Polarity)
@@ -214,7 +214,7 @@ stages:
               A=$(busctl get-property xyz.openbmc_project.FanSensor /xyz/openbmc_project/inventory/Fan_$C xyz.openbmc_project.Association.Definitions Associations)
               echo "Fan_$C $A"
               echo "$A" | grep -q "\"sensors\" \"inventory\" \"/xyz/openbmc_project/sensors/fan_pwm/Pwm_$C\"" || { echo "FAIL: Fan_$C has no sensors association to Pwm_$C"; OK=false; }
-              echo "$A" | grep -q '"cooling" "cooled_by" "/xyz/openbmc_project/inventory/system/chassis/chassis"' || { echo "FAIL: Fan_$C has no cooling association to the chassis"; OK=false; }
+              echo "$A" | grep -q '"cooling" "cooled_by" "/xyz/openbmc_project/inventory/system/chassis/[[attributes.Chassis.Board]]"' || { echo "FAIL: Fan_$C has no cooling association to the chassis"; OK=false; }
             done
             $OK
 
@@ -227,7 +227,7 @@ stages:
           timeout: 10s
         parameters:
           command: |
-            E=$(busctl get-property xyz.openbmc_project.ObjectMapper /xyz/openbmc_project/inventory/system/chassis/chassis/cooled_by xyz.openbmc_project.Association endpoints)
+            E=$(busctl get-property xyz.openbmc_project.ObjectMapper /xyz/openbmc_project/inventory/system/chassis/[[attributes.Chassis.Board]]/cooled_by xyz.openbmc_project.Association endpoints)
             echo "$E"; OK=true
             for C in 1 2 3 4 5 6 7; do
               echo "$E" | grep -q "\"/xyz/openbmc_project/inventory/Fan_$C\"" || { echo "FAIL: Fan_$C not in chassis cooled_by"; OK=false; }
@@ -257,7 +257,7 @@ stages:
           timeout: 30s
         parameters:
           command: |
-            R=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/ThermalSubsystem/Fans | tr -d ' \n')
+            R=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/ThermalSubsystem/Fans | tr -d ' \n')
             M=$(echo "$R" | sed -n 's/.*"Members@odata.count":\([0-9]*\).*/\1/p')
             echo "Members@odata.count=$M"; OK=true
             [ "$M" = 7 ] || OK=false
@@ -274,7 +274,7 @@ stages:
           command: |
             OK=true
             for C in 1 2 3 4 5 6 7; do
-              R=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/ThermalSubsystem/Fans/Fan_$C | tr -d ' \n')
+              R=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/ThermalSubsystem/Fans/Fan_$C | tr -d ' \n')
               S=$(echo "$R" | sed -n 's/.*"State":"\([A-Za-z]*\)".*/\1/p')
               H=$(echo "$R" | sed -n 's/.*"Health":"\([A-Za-z]*\)".*/\1/p')
               case $C in 1|2) W=Absent;; *) W=Enabled;; esac
@@ -291,12 +291,12 @@ stages:
           command: |
             OK=true
             for C in 1 2 3 4 5 6 7; do
-              R=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/chassis/ThermalSubsystem/Fans/Fan_$C | tr -d ' \n')
+              R=$(curl -sk -u root:[[attributes.BMCPassword]] https://[[attributes.BMC]]/redfish/v1/Chassis/[[attributes.Chassis.Board]]/ThermalSubsystem/Fans/Fan_$C | tr -d ' \n')
               U=$(echo "$R" | sed -n 's/.*"DataSourceUri":"\([^"]*\)".*/\1/p')
               V=$(echo "$R" | sed -n 's/.*"SpeedPercent":{[^}]*"Reading":\([0-9.]*\).*/\1/p')
               P=${V%.*}
               echo "Fan_$C DataSourceUri=$U Reading=$V"
-              [ "$U" = "/redfish/v1/Chassis/chassis/Sensors/fanpwm_Pwm_$C" ] || OK=false
+              [ "$U" = "/redfish/v1/Chassis/[[attributes.Chassis.Board]]/Sensors/fanpwm_Pwm_$C" ] || OK=false
               [ -n "$P" ] && [ "$P" -ge 5 ] && [ "$P" -le 100 ] || { echo "FAIL: Fan_$C Reading not in 5-100%"; OK=false; }
             done
             $OK
