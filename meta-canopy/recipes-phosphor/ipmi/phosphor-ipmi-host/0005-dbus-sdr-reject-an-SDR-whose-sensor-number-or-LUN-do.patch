@@ -1,0 +1,40 @@
+From 5065a06604c4a523fc6290f1baa17070c65a2bc5 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:24:17 +0100
+Subject: [PATCH] dbus-sdr: reject an SDR whose sensor number or LUN does not
+ match
+
+getSensorDataRecord() checks that the sensor found for a record ID has
+the sensor number and LUN the record ID maps to. The check uses &&, so
+it only fails when both differ, and a record with the right number in
+the wrong LUN, or the other way round, goes out with a key that does
+not match its record ID.
+
+Fail when either of them differs.
+
+Tested: Built with dynamic sensors and ran the unit tests. Not tested
+on hardware yet; "ipmitool sdr elist" should list the same sensors as
+before.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/sensorcommands.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/dbus-sdr/sensorcommands.cpp b/dbus-sdr/sensorcommands.cpp
+index fb954cc..5681a26 100644
+--- a/dbus-sdr/sensorcommands.cpp
++++ b/dbus-sdr/sensorcommands.cpp
+@@ -2257,7 +2257,7 @@ static int getSensorDataRecord(
+     uint8_t sensornumber = static_cast<uint8_t>(sensorNum);
+     uint8_t lun = static_cast<uint8_t>(sensorNum >> 8);
+ 
+-    if ((sensornumber != static_cast<uint8_t>(sensNumFromRecID)) &&
++    if ((sensornumber != static_cast<uint8_t>(sensNumFromRecID)) ||
+         (lun != recordLun))
+     {
+         lg2::error("getSensorDataRecord: sensor record mismatch");
+-- 
+2.56.0
+

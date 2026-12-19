@@ -5,4 +5,5 @@ SRC_URI:append = " \
     file://0002-dbus-sdr-getFruSdrs-copy-FRU-data-before-yields.patch \
     file://0003-dbus-sdr-count-every-record-in-Get-Device-SDR-Info.patch \
     file://0004-dbus-sdr-do-not-change-the-request-LUN-while-reading.patch \
+    file://0005-dbus-sdr-reject-an-SDR-whose-sensor-number-or-LUN-do.patch \
     "
