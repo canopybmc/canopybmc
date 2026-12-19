@@ -1,0 +1,78 @@
+From b0daaac8c5b980a32860fb43f2ab80a40790f353 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:24:40 +0100
+Subject: [PATCH] dbus-sdr: cancel the SDR reservation when sensors change
+
+The SDR repository changes whenever a sensor appears or disappears, for
+example when the host powers on. The IPMI specification states in
+section 33.11 that the SDR reservation shall be canceled on such a
+change, so a requester that reads records in parts notices it and starts
+over. The reservation stays valid here, and a requester can combine
+parts of different records.
+
+Cancel the reservation when a sensor is added or removed.
+
+Tested: Built with dynamic sensors and ran the unit tests. Not tested
+on hardware yet; to be verified with a partial Get SDR (offset > 0)
+using a reservation taken before the host powered on, which must fail
+with C5h.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/sensorcommands.cpp | 18 +++++++++++++-----
+ 1 file changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/dbus-sdr/sensorcommands.cpp b/dbus-sdr/sensorcommands.cpp
+index 5681a26..dc37a10 100644
+--- a/dbus-sdr/sensorcommands.cpp
++++ b/dbus-sdr/sensorcommands.cpp
+@@ -117,6 +117,16 @@ static constexpr int GENERAL_ERROR = -1;
+ 
+ static boost::container::flat_map<std::string, ObjectValueTree> SensorCache;
+ 
++// A change of the SDR repository cancels the SDR reservation.
++static void cancelSdrReservation()
++{
++    sdrReservationID++;
++    if (sdrReservationID == 0)
++    {
++        sdrReservationID++;
++    }
++}
++
+ // Specify the comparison required to sort and find char* map objects
+ struct CmpStr
+ {
+@@ -141,6 +151,7 @@ static sdbusplus::match sensorAdded(
+     "sensors/'",
+     [](sdbusplus::message_t&) {
+         resetIpmiDecoratorPaths();
++        cancelSdrReservation();
+         sdrLastAdd = std::chrono::duration_cast<std::chrono::seconds>(
+                          std::chrono::system_clock::now().time_since_epoch())
+                          .count();
+@@ -152,6 +163,7 @@ static sdbusplus::match sensorRemoved(
+     "sensors/'",
+     [](sdbusplus::message_t&) {
+         resetIpmiDecoratorPaths();
++        cancelSdrReservation();
+         sdrLastRemove = std::chrono::duration_cast<std::chrono::seconds>(
+                             std::chrono::system_clock::now().time_since_epoch())
+                             .count();
+@@ -2489,11 +2501,7 @@ ipmi::RspType<uint16_t, // allocUnits
+  */
+ ipmi::RspType<uint16_t> ipmiStorageReserveSDR()
+ {
+-    sdrReservationID++;
+-    if (sdrReservationID == 0)
+-    {
+-        sdrReservationID++;
+-    }
++    cancelSdrReservation();
+ 
+     return ipmi::responseSuccess(sdrReservationID);
+ }
+-- 
+2.56.0
+
