@@ -1,0 +1,110 @@
+From 190180033ce6d42348d7e2d8cf3df0006fe41fda Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:33:02 +0100
+Subject: [PATCH] sel_logger: implement AddExtended
+
+xyz.openbmc_project.Logging.IPMI defines AddExtended to log a system
+event record with a given sensor type, sensor number and event type,
+for example for the IPMI Add SEL Entry and Platform Event commands,
+whose records come from outside the BMC and have no BMC sensor path.
+sel-logger does not implement it, so such callers can only use
+IpmiSelAdd, which drops these fields.
+
+Implement AddExtended. With send-to-logger, store the extra fields as
+SENSOR_TYPE, SENSOR_NUMBER and EVENT_TYPE in AdditionalData next to the
+fields IpmiSelAdd stores. Without it, add them as IPMI_SEL_SENSOR_TYPE,
+IPMI_SEL_SENSOR_NUMBER and IPMI_SEL_EVENT_TYPE to the journal entry.
+The rsyslog template for /var/log/ipmi_sel does not write them yet.
+
+The event direction is bit 7 of the event type. Path is a string, like
+for IpmiSelAdd, so that callers can pass an empty path.
+
+Tested: Built with send-to-logger enabled and disabled. Not tested on
+hardware yet; to be verified with busctl call
+xyz.openbmc_project.Logging.IPMI /xyz/openbmc_project/Logging/IPMI
+xyz.openbmc_project.Logging.IPMI AddExtended ssayqyyy "test" ""
+3 1 2 3 0x41 0x6f 0x20 0x42 and checking the AdditionalData of the new
+logging entry.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ src/sel_logger.cpp | 55 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 55 insertions(+)
+
+diff --git a/src/sel_logger.cpp b/src/sel_logger.cpp
+index 5cae983..b614856 100644
+--- a/src/sel_logger.cpp
++++ b/src/sel_logger.cpp
+@@ -386,6 +386,51 @@ static uint16_t selAddOemRecord(
+ #endif
+ }
+ 
++static uint16_t selAddExtendedRecord(
++    std::shared_ptr<sdbusplus::asio::connection> conn,
++    const std::string& message, const std::string& path,
++    const std::vector<uint8_t>& selData, const uint16_t& genId,
++    const uint8_t& eventType, const uint8_t& sensorType,
++    const uint8_t& sensorNum)
++{
++    // Bit 7 of the event type is the event direction, set for deassertion.
++    bool assert = !(eventType & 0x80);
++    uint8_t eventReadingType = eventType & 0x7F;
++
++#ifdef SEL_LOGGER_SEND_TO_LOGGING_SERVICE
++    // Only 3 bytes of SEL event data are allowed in a system record
++    if (selData.size() > selEvtDataMaxSize)
++    {
++        throw std::invalid_argument("Event data too large");
++    }
++    std::string selDataStr;
++    toHexStr(selData, selDataStr);
++
++    std::string journalMsg(
++        message + " from " + path + ": " +
++        " RecordType=" + std::to_string(selSystemType) + ", GeneratorID=" +
++        std::to_string(genId) + ", SensorType=" + std::to_string(sensorType) +
++        ", SensorNumber=" + std::to_string(sensorNum) +
++        ", EventType=" + std::to_string(eventReadingType) +
++        ", EventDir=" + std::to_string(assert) + ", EventData=" + selDataStr);
++
++    return addToLog(conn, journalMsg, LoggingEntry::Level::Informational,
++                    {{"SENSOR_PATH", path},
++                     {"GENERATOR_ID", std::to_string(genId)},
++                     {"RECORD_TYPE", std::to_string(selSystemType)},
++                     {"EVENT_DIR", std::to_string(assert)},
++                     {"SENSOR_DATA", selDataStr},
++                     {"SENSOR_TYPE", std::to_string(sensorType)},
++                     {"SENSOR_NUMBER", std::to_string(sensorNum)},
++                     {"EVENT_TYPE", std::to_string(eventReadingType)}});
++#else
++    return selAddSystemRecord(
++        conn, message, path, selData, assert, genId, "IPMI_SEL_SENSOR_TYPE=%x",
++        sensorType, "IPMI_SEL_SENSOR_NUMBER=%x", sensorNum,
++        "IPMI_SEL_EVENT_TYPE=%x", eventReadingType);
++#endif
++}
++
+ int main(int, char*[])
+ {
+ #ifndef SEL_LOGGER_SEND_TO_LOGGING_SERVICE
+@@ -414,6 +459,16 @@ int main(int, char*[])
+             return selAddSystemRecord(conn, message, path, selData, assert,
+                                       genId);
+         });
++    // Add a new SEL entry with the sensor type, number and event type given
++    ifaceAddSel->register_method(
++        "AddExtended",
++        [conn](const std::string& message, const std::string& path,
++               const std::vector<uint8_t>& selData, const uint16_t& genId,
++               const uint8_t& eventType, const uint8_t& sensorType,
++               const uint8_t& sensorNum) {
++            return selAddExtendedRecord(conn, message, path, selData, genId,
++                                        eventType, sensorType, sensorNum);
++        });
+     // Add a new OEM SEL entry
+     ifaceAddSel->register_method(
+         "IpmiSelAddOem",
+-- 
+2.56.0
+

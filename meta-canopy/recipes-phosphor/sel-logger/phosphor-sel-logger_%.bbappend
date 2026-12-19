@@ -2,6 +2,7 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 
 SRC_URI:append = " \
     file://0001-sel_logger-return-the-record-ID-with-send-to-logger.patch \
+    file://0002-sel_logger-implement-AddExtended.patch \
     "
 
 PACKAGECONFIG:append:df-dbus-logging = " send-to-logger"
