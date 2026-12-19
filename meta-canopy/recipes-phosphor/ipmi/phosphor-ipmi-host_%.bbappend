@@ -17,6 +17,7 @@ SRC_URI:append = " \
     file://0014-dbus-sdr-assign-sensor-numbers-in-a-testable-helper.patch \
     file://0015-dbus-sdr-count-the-sensors-of-each-LUN-in-Get-Device.patch \
     file://0016-dbus-sdr-optionally-keep-sensor-numbers-stable.patch \
+    file://0017-dbus-sdr-mark-Percent-sensors-as-percentage-in-the-S.patch \
     "
 
 # phosphor-sel-logger keeps the SEL in phosphor-logging with dbus-logging.

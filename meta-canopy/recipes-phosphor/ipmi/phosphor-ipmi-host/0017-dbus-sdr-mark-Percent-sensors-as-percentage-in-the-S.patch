@@ -1,0 +1,46 @@
+From 975529bbef9bad8b20f0313945f2c35a5fc77c3c Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:44:40 +0100
+Subject: [PATCH] dbus-sdr: mark Percent sensors as percentage in the SDR
+
+Sensors whose Unit is Percent, for example the fan PWM sensors of
+dbus-sensors, get a full sensor record with unspecified units, so a
+requester shows the reading as a bare number. The YAML sensor handler
+sets the percentage bit for them since commit 0ab8479 ("Handle
+Value::Unit::Percent unit correctly").
+
+Set the percentage bit of Sensor Units 1 for these sensors in dbus-sdr
+as well.
+
+Tested: Built with dynamic sensors and ran the unit tests. Not tested
+on hardware yet; to be verified with "ipmitool sdr elist" showing the
+PWM readings in percent.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/sensorcommands.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/dbus-sdr/sensorcommands.cpp b/dbus-sdr/sensorcommands.cpp
+index 2f492aa..7884e3b 100644
+--- a/dbus-sdr/sensorcommands.cpp
++++ b/dbus-sdr/sensorcommands.cpp
+@@ -2011,6 +2011,14 @@ bool constructSensorSdr(
+     // Set the analog reading byte interpretation accordingly
+     record.body.sensorUnits1 = (bSigned ? 1 : 0) << 7;
+ 
++    // Readings in percent, for example fan PWM duty cycles, set the
++    // percentage bit of the units.
++    if (SensorValue::convertStringToUnit(mappedVariant<std::string>(
++            sensorObject->second, "Unit", "")) == SensorValue::Unit::Percent)
++    {
++        get_sdr::body::setPercentage(record.body);
++    }
++
+     // TODO(): Perhaps care about Tolerance, Accuracy, and so on
+     // These seem redundant, but derivable from the above 5 attributes
+     // Original comment said "todo fill out rest of units"
+-- 
+2.56.0
+
