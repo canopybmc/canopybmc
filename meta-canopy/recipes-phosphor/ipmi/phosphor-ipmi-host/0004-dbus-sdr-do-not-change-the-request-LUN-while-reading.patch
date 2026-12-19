@@ -1,0 +1,123 @@
+From 7bf17904eb8fa9c09c9a5dde833c203f0c50fb20 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:24:03 +0100
+Subject: [PATCH] dbus-sdr: do not change the request LUN while reading an SDR
+
+getSensorDataRecord() changes the sensor number and LUN of a sensor
+record from its record ID and stores the LUN in ctx->lun, because
+getSensorConnection() takes the LUN from the request context. The
+context then carries a LUN the requester never sent, for the rest of
+the request. For records in LUN 0 it is not reset either, so a Get
+Device SDR sent to LUN 1 or 3 looks up the record's sensor number in
+the wrong LUN.
+
+Look the sensor up by its full sensor number instead and keep ctx->lun
+unchanged.
+
+Tested: Built with dynamic sensors and ran the unit tests. Not tested
+on hardware yet; to be verified with "ipmitool sdr elist" on a system
+with more than 255 sensors.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/sensorcommands.cpp | 41 +++++++++++++++++++++++--------------
+ 1 file changed, 26 insertions(+), 15 deletions(-)
+
+diff --git a/dbus-sdr/sensorcommands.cpp b/dbus-sdr/sensorcommands.cpp
+index db4088e..fb954cc 100644
+--- a/dbus-sdr/sensorcommands.cpp
++++ b/dbus-sdr/sensorcommands.cpp
+@@ -157,9 +157,10 @@ static sdbusplus::match sensorRemoved(
+                             .count();
+     });
+ 
+-ipmi::Cc getSensorConnection(ipmi::Context::ptr ctx, uint8_t sensnum,
+-                             std::string& connection, std::string& path,
+-                             std::vector<std::string>* interfaces)
++// Look up a sensor by its sensor number, with the LUN in bits 9:8
++static ipmi::Cc getSensorConnectionByNumber(
++    uint16_t sensorNumber, std::string& connection, std::string& path,
++    std::vector<std::string>* interfaces)
+ {
+     std::shared_ptr<const SensorSubTree> sensorTree;
+     details::getSensorSubtree(sensorTree);
+@@ -168,12 +169,7 @@ ipmi::Cc getSensorConnection(ipmi::Context::ptr ctx, uint8_t sensnum,
+         return ipmi::ccResponseError;
+     }
+ 
+-    if (ctx == nullptr)
+-    {
+-        return ipmi::ccResponseError;
+-    }
+-
+-    path = getPathFromSensorNumber((ctx->lun << 8) | sensnum);
++    path = getPathFromSensorNumber(sensorNumber);
+     if (path.empty())
+     {
+         return ipmi::ccInvalidFieldRequest;
+@@ -193,6 +189,19 @@ ipmi::Cc getSensorConnection(ipmi::Context::ptr ctx, uint8_t sensnum,
+     return 0;
+ }
+ 
++ipmi::Cc getSensorConnection(ipmi::Context::ptr ctx, uint8_t sensnum,
++                             std::string& connection, std::string& path,
++                             std::vector<std::string>* interfaces)
++{
++    if (ctx == nullptr)
++    {
++        return ipmi::ccResponseError;
++    }
++
++    return getSensorConnectionByNumber((ctx->lun << 8) | sensnum, connection,
++                                       path, interfaces);
++}
++
+ // this keeps track of deassertions for sensor event status command. A
+ // deassertion can only happen if an assertion was seen first.
+ static boost::container::flat_map<
+@@ -2210,12 +2219,13 @@ static int getSensorDataRecord(
+     std::string path;
+     std::vector<std::string> interfaces;
+     uint16_t sensNumFromRecID{recordID};
++    uint8_t recordLun = lun0;
+     if ((recordID > lun0MaxSensorNum) && (recordID < lun1MaxSensorNum))
+     {
+         // LUN 0 has one reserved sensor number. Compensate here by adding one
+         // to the record ID
+         sensNumFromRecID = recordID + 1;
+-        ctx->lun = lun1;
++        recordLun = lun1;
+     }
+     else if ((recordID >= lun1MaxSensorNum) && (recordID < maxIPMISensors))
+     {
+@@ -2223,12 +2233,13 @@ static int getSensorDataRecord(
+         // to the record ID. Skip all 256 sensors in LUN 2, as it has special
+         // rules governing its use.
+         sensNumFromRecID = recordID + (maxSensorsPerLUN + 1) + 2;
+-        ctx->lun = lun3;
++        recordLun = lun3;
+     }
+ 
+-    auto status =
+-        getSensorConnection(ctx, static_cast<uint8_t>(sensNumFromRecID),
+-                            connection, path, &interfaces);
++    // The LUN of the record selects the sensor, not the LUN of the request.
++    auto status = getSensorConnectionByNumber(
++        (recordLun << 8) | static_cast<uint8_t>(sensNumFromRecID), connection,
++        path, &interfaces);
+     if (status)
+     {
+         lg2::error("getSensorDataRecord: getSensorConnection error");
+@@ -2247,7 +2258,7 @@ static int getSensorDataRecord(
+     uint8_t lun = static_cast<uint8_t>(sensorNum >> 8);
+ 
+     if ((sensornumber != static_cast<uint8_t>(sensNumFromRecID)) &&
+-        (lun != ctx->lun))
++        (lun != recordLun))
+     {
+         lg2::error("getSensorDataRecord: sensor record mismatch");
+         return GENERAL_ERROR;
+-- 
+2.56.0
+
