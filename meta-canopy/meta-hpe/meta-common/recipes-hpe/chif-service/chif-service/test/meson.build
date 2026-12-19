@@ -32,6 +32,7 @@ tests = [
     'platform_info',
     'protocol',
     'rom_service',
+    'smif_event_log',
     'smbios_writer',
     'sram_regions',
     'trace',

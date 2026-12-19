@@ -68,6 +68,7 @@ chif_core = static_library(
     'src/rom_service.cpp',
     'src/smbios_writer.cpp',
     'src/smif_ev.cpp',
+    'src/smif_event_log.cpp',
     'src/smif_i2c.cpp',
     'src/smif_network.cpp',
     'src/smif_platdef.cpp',
