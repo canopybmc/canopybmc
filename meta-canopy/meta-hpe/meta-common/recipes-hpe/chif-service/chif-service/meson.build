@@ -57,6 +57,7 @@ chif_core = static_library(
     'src/ev_storage.cpp',
     'src/flash.cpp',
     'src/health_service.cpp',
+    'src/host_event_registry.cpp',
     'src/mdr_bridge.cpp',
     'src/net_config.cpp',
     'src/net_packets.cpp',
