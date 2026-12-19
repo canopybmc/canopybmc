@@ -1,0 +1,53 @@
+From b1b2452bb54a5a8dd6debfd343baf65bedecc236 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:36:01 +0100
+Subject: [PATCH] sensorhandler: leave Platform Event to dbus-sdr with dynamic
+ sensors
+
+libipmi20 and the dbus-sdr stack both register Platform Event with
+prioOpenBmcBase. The handler that registers last wins, and ipmid loads
+the provider libraries in file name order, so libipmi20 replaces the
+dbus-sdr handler. Which one answers depends on library names, not on
+the build configuration. The libipmi20 handler also decodes every
+request in the system interface format and logs the event without sensor
+type, sensor number and event type.
+
+Register the libipmi20 handler only without dynamic sensors.
+
+Tested: Built with and without dynamic sensors and ran the unit tests.
+Not tested on hardware yet; to be verified with a Platform Event over
+LAN, which the dbus-sdr handler decodes and logs with generator ID 81h.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ sensorhandler.cpp | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/sensorhandler.cpp b/sensorhandler.cpp
+index a0cdfbe..d24fdd3 100644
+--- a/sensorhandler.cpp
++++ b/sensorhandler.cpp
+@@ -1650,15 +1650,15 @@ void registerNetFnSenFunctions()
+                           ipmi::sensor_event::cmdGetSensorEventEnable,
+                           ipmi::Privilege::User, ipmiSenGetSensorEventEnable);
+ 
+-#endif
+-
+-    // Common Handers used by both implementation.
+-
+     // <Platform Event Message>
+     ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnSensor,
+                           ipmi::sensor_event::cmdPlatformEvent,
+                           ipmi::Privilege::Operator, ipmicmdPlatformEvent);
+ 
++#endif
++
++    // Common Handers used by both implementation.
++
+     // <Get Sensor Type>
+     ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnSensor,
+                           ipmi::sensor_event::cmdGetSensorType,
+-- 
+2.56.0
+

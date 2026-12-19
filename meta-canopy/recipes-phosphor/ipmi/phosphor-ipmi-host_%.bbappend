@@ -11,4 +11,5 @@ SRC_URI:append = " \
     file://0008-dbus-sdr-accept-IPMI-1.0-Platform-Event-messages.patch \
     file://0009-dbus-sdr-implement-Add-SEL-Entry.patch \
     file://0010-dbus-sdr-log-Platform-Event-messages-in-the-SEL.patch \
+    file://0011-sensorhandler-leave-Platform-Event-to-dbus-sdr-with-.patch \
     "
