@@ -16,7 +16,10 @@ SRC_URI:append = " \
     file://0013-dbus-sdr-implement-Delete-SEL-Entry-for-the-phosphor.patch \
     file://0014-dbus-sdr-assign-sensor-numbers-in-a-testable-helper.patch \
     file://0015-dbus-sdr-count-the-sensors-of-each-LUN-in-Get-Device.patch \
+    file://0016-dbus-sdr-optionally-keep-sensor-numbers-stable.patch \
     "
 
 # phosphor-sel-logger keeps the SEL in phosphor-logging with dbus-logging.
 EXTRA_OEMESON:append:df-dbus-logging = " -Dsel-phosphor-logging=enabled"
+
+EXTRA_OEMESON:append = " -Dpersistent-sensor-numbers=enabled"
