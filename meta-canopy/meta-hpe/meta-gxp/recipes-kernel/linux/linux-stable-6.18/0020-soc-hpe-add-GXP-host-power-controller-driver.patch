@@ -19,8 +19,8 @@ Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
 ---
  drivers/soc/hpe/Kconfig          |  16 +
  drivers/soc/hpe/Makefile         |   1 +
- drivers/soc/hpe/gxp-power-ctrl.c | 533 +++++++++++++++++++++++++++++++
- 3 files changed, 550 insertions(+)
+ drivers/soc/hpe/gxp-power-ctrl.c | 555 +++++++++++++++++++++++++++++++
+ 3 files changed, 572 insertions(+)
  create mode 100644 drivers/soc/hpe/gxp-power-ctrl.c
 
 diff --git a/drivers/soc/hpe/Kconfig b/drivers/soc/hpe/Kconfig
@@ -59,10 +59,10 @@ index a7e25539f99d..62994d7b35ee 100644
 +obj-$(CONFIG_SOC_HPE_GXP_POWER_CTRL)	+= gxp-power-ctrl.o
 diff --git a/drivers/soc/hpe/gxp-power-ctrl.c b/drivers/soc/hpe/gxp-power-ctrl.c
 new file mode 100644
-index 000000000000..fabe671e1f57
+index 000000000000..0e3569cdc038
 --- /dev/null
 +++ b/drivers/soc/hpe/gxp-power-ctrl.c
-@@ -0,0 +1,533 @@
+@@ -0,0 +1,555 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * HPE GXP host power controller driver
@@ -86,15 +86,17 @@ index 000000000000..fabe671e1f57
 + *   3. Reset eSPI OOB controller (Intel/AMD only)
 + *   4. Set boot_control to 0x24 (release host boot gate)
 + *   5. Clear shutdown reason
-+ *   6. Forward VPBTN to FN2
++ *   6. Allow host power-on (power_state bit 3)
++ *   7. Forward VPBTN to FN2
 + *
 + * On PGOOD falling edge (host powered off):
 + *   1. Set boot_control to 0x00 (hold host boot gate)
 + *   2. SoC release cycle: clear byte, then re-set bit 3
++ *   3. Block host power-on (clear power_state bit 3)
 + *
-+ * On probe (BMC boot):
++ * On probe (BMC boot, host off):
 + *   1. Set PSU enable to 0xFF
-+ *   2. Set power state to 0x08 (exit S5)
++ *   2. Block host power-on (clear power_state bit 3)
 + *   3. Run prepare-boot sequence
 + *     - flash select
 + *     - SoC release
@@ -231,11 +233,28 @@ index 000000000000..fabe671e1f57
 +}
 +
 +/*
++ * Allow or block host power-on. While allowed, the CPLD may power on the
++ * host by itself, so keep it blocked until a power-on request.
++ */
++static void gxp_power_ctrl_allow_power_on(struct gxp_power_ctrl *pctrl,
++					  bool allow)
++{
++	u8 val;
++
++	val = readb(pctrl->xreg_base + XREG_POWER_STATE);
++	if (allow)
++		val |= XREG_POWER_STATE_ENABLE;
++	else
++		val &= ~XREG_POWER_STATE_ENABLE;
++	writeb(val, pctrl->xreg_base + XREG_POWER_STATE);
++}
++
++/*
 + * Initial platform configuration on BMC boot.
 + * Only runs if the host is not already powered on.
 + *
-+ * Enables PSUs and exits S5 power state, then runs the full
-+ * prepare-boot sequence.
++ * Enables PSUs, blocks host power-on until it is requested, then runs
++ * the full prepare-boot sequence.
 + */
 +static void gxp_power_ctrl_init_platform(struct gxp_power_ctrl *pctrl)
 +{
@@ -251,8 +270,7 @@ index 000000000000..fabe671e1f57
 +	/* Enable all PSUs */
 +	writeb(0xFF, pctrl->xreg_base + XREG_PSU_ENABLE);
 +
-+	/* Exit S5 power state */
-+	writeb(0x08, pctrl->xreg_base + XREG_POWER_STATE);
++	gxp_power_ctrl_allow_power_on(pctrl, false);
 +
 +	/* Prepare CPLD for host boot */
 +	gxp_power_ctrl_prepare_boot(pctrl);
@@ -292,8 +310,10 @@ index 000000000000..fabe671e1f57
 +			 */
 +			int pgood = gpiod_get_value(pctrl->pgood_gpio);
 +
-+			if (pgood <= 0)
++			if (pgood <= 0) {
 +				gxp_power_ctrl_prepare_boot(pctrl);
++				gxp_power_ctrl_allow_power_on(pctrl, true);
++			}
 +
 +			/* Forward button press to FN2 */
 +			gpiod_set_value(pctrl->vpbtn_gpio, 1);
@@ -418,6 +438,8 @@ index 000000000000..fabe671e1f57
 +		gxp_power_ctrl_shutdown_ack(pctrl);
 +		/* Re-arm boot gate */
 +		gxp_power_ctrl_rearm_boot_gate(pctrl);
++		/* Keep the host off until the next power-on request */
++		gxp_power_ctrl_allow_power_on(pctrl, false);
 +		dev_dbg(pctrl->gc.parent,
 +			"PGOOD deasserted, boot gate re-armed\n");
 +	}
