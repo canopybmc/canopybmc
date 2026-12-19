@@ -1,0 +1,35 @@
+[Unit]
+Description=CHIF Service
+After=dbus.service dev-chif24.device
+After=xyz.openbmc_project.ObjectMapper.service
+After=xyz.openbmc_project.Settings.service
+Wants=xyz.openbmc_project.ObjectMapper.service
+Wants=xyz.openbmc_project.Settings.service
+Wants=xyz.openbmc_project.biosconfig_manager.service
+Requires=dbus.service
+BindsTo=dev-chif24.device
+StartLimitBurst=5
+
+[Service]
+ExecStart=/usr/libexec/chif
+Restart=on-failure
+RestartSec=5
+Type=dbus
+BusName=xyz.openbmc_project.Chif
+StateDirectory=smbios chif
+
+# Security hardening
+ProtectSystem=strict
+ProtectHome=yes
+DeviceAllow=/dev/chif24 rw
+DeviceAllow=char-mtd rw
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

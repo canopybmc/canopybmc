@@ -87,7 +87,7 @@ index 0000000..65faddc
 +
 +constexpr const auto nvramPath = "/dev/mtd/host-reserved";
 +
-+constexpr const auto chifService = "xyz.openbmc_project.GxpChif";
++constexpr const auto chifService = "xyz.openbmc_project.Chif";
 +constexpr const auto chifEvStorePath = "/xyz/openbmc_project/chif/ev_store";
 +constexpr const auto factoryResetInterface =
 +    "xyz.openbmc_project.Common.FactoryReset";

@@ -1,0 +1,45 @@
+# CHIF service
+
+The host BIOS of HPE servers talks to the BMC through CHIF ("Channel Interface"),
+a proprietary protocol only found on HPE systems.
+
+The service receives the SMBIOS, BIOS EVs (Environment variables), and network
+configuration, but also handles I2C and PlatDef requests from the host.
+
+## Layout
+
+The service runs on an `sdbusplus::async::context`. The CHIF handlers are
+synchronous and never call D-Bus. They answer from memory, which holds the EV
+store, the network cache and the PlatDef, and write the reply into a fixed
+4 KiB buffer.
+
+The service owns the D-Bus name `xyz.openbmc_project.Chif`. The object
+`/xyz/openbmc_project/chif/ev_store` implements
+`xyz.openbmc_project.Common.FactoryReset`, which empties the EV store (for
+platform-init CMOS reset).
+
+## Conventions
+
+- Protocol, file and store code returns `std::expected` or `std::optional`.
+  Exceptions come only from sdbusplus and are caught in the D-Bus code. A
+  handler that cannot reply returns a `chif::Error`, which the daemon logs
+  and counts.
+- Packets are never cast to structs. `wire::ByteReader` decodes them and
+  `wire::ByteWriter` encodes them. Both stop at the end of the buffer and
+  keep an error flag to check once.
+- Everything from the host and the host flash is untrusted. Sizes taken from
+  it are checked against the buffer and capped.
+
+## Debugging
+
+The service logs to the journal under `xyz.openbmc_project.Chif.service`.
+
+| What                 | How                                                       |
+| -------------------- | --------------------------------------------------------- |
+| Debug messages       | `journalctl -u xyz.openbmc_project.Chif.service -p debug` |
+| Packet trace on/off  | `systemctl kill -s USR1 xyz.openbmc_project.Chif.service` |
+| Packet counters      | `systemctl kill -s USR2 xyz.openbmc_project.Chif.service` |
+
+The packet trace logs every request and reply at debug level with a hexdump
+of up to 128 bytes. A dropped request and the first request of an
+unimplemented SMIF command are logged as warnings.
