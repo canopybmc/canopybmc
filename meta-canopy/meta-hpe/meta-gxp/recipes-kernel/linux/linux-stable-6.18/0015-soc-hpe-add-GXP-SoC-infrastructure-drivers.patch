@@ -20,12 +20,12 @@ Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
  drivers/soc/hpe/Kconfig          |  61 +++
  drivers/soc/hpe/Makefile         |   9 +
  drivers/soc/hpe/gxp-csm.c        | 266 +++++++++++
- drivers/soc/hpe/gxp-fn2.c        | 314 ++++++++++++
+ drivers/soc/hpe/gxp-fn2.c        | 314 +++++++++++++
  drivers/soc/hpe/gxp-soclib.c     |  37 ++
  drivers/soc/hpe/gxp-soclib.h     |  14 +
  drivers/soc/hpe/gxp-xreg.c       | 780 +++++++++++++++++++++++++++++++
- include/linux/soc/hpe/gxp-regs.h | 219 +++++++++
- 10 files changed, 1702 insertions(+)
+ include/linux/soc/hpe/gxp-regs.h | 222 +++++++++
+ 10 files changed, 1705 insertions(+)
  create mode 100644 drivers/soc/hpe/Kconfig
  create mode 100644 drivers/soc/hpe/Makefile
  create mode 100644 drivers/soc/hpe/gxp-csm.c
@@ -1584,10 +1584,10 @@ index 000000000000..615b5b10def4
 +MODULE_LICENSE("GPL");
 diff --git a/include/linux/soc/hpe/gxp-regs.h b/include/linux/soc/hpe/gxp-regs.h
 new file mode 100644
-index 000000000000..0799d3f069ef
+index 000000000000..e72bb04a02a4
 --- /dev/null
 +++ b/include/linux/soc/hpe/gxp-regs.h
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,222 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * HPE GXP SoC Register Definitions
@@ -1691,6 +1691,9 @@ index 000000000000..0799d3f069ef
 + */
 +#define XREG_BOOT_CONTROL_RELEASE	0x24	/* Allow host boot */
 +#define XREG_BOOT_CONTROL_HOLD		0x00	/* Hold host boot */
++
++/* XREG_POWER_STATE bits */
++#define XREG_POWER_STATE_ENABLE	BIT(3)	/* Allow host power-on */
 +
 +/* XREG_FLASH_SELECT values */
 +#define XREG_FLASH_SELECT_UEFI_EV	0x5d	/* UEFI EV store via SPI ctrl1 */
