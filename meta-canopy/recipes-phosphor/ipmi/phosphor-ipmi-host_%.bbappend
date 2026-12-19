@@ -15,6 +15,7 @@ SRC_URI:append = " \
     file://0012-dbus-sdr-optionally-read-the-SEL-from-phosphor-loggi.patch \
     file://0013-dbus-sdr-implement-Delete-SEL-Entry-for-the-phosphor.patch \
     file://0014-dbus-sdr-assign-sensor-numbers-in-a-testable-helper.patch \
+    file://0015-dbus-sdr-count-the-sensors-of-each-LUN-in-Get-Device.patch \
     "
 
 # phosphor-sel-logger keeps the SEL in phosphor-logging with dbus-logging.

@@ -1,0 +1,114 @@
+From d7c5946607bcfd135595813356b29f3beee36582 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:42:43 +0100
+Subject: [PATCH] dbus-sdr: count the sensors of each LUN in Get Device SDR
+ Info
+
+With operation 0, Get Device SDR Info returns the number of sensors in
+the LUN the request was sent to, and flags the LUNs that have sensors.
+The handler derives both from the total number of sensors with
+arithmetic that does not match the numbering:
+
+- For LUN 3 it computes (sensors - 510) & 0xFF even when there are
+  fewer than 510 sensors, so it reports sensors in LUN 3 that do not
+  exist, for example 12 with 10 sensors.
+- It flags LUN 3 from 510 sensors on, but LUN 3 is only used from 511
+  sensors on (LUN 0 and 1 hold 255 each).
+- It throws out_of_range for more sensors than IPMI can number.
+
+Count the sensors of each LUN from the sensor numbers instead.
+
+Tested: Built with dynamic sensors and ran the unit tests. Not tested
+on hardware yet; to be verified with "ipmitool -l 3 raw 0x04 0x20 0x00"
+on a system with fewer than 255 sensors, which must report 0 sensors.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/sensorcommands.cpp | 55 ++++++++++++-------------------------
+ 1 file changed, 17 insertions(+), 38 deletions(-)
+
+diff --git a/dbus-sdr/sensorcommands.cpp b/dbus-sdr/sensorcommands.cpp
+index 5c233b7..bd721cc 100644
+--- a/dbus-sdr/sensorcommands.cpp
++++ b/dbus-sdr/sensorcommands.cpp
+@@ -2412,6 +2412,17 @@ static ipmi::RspType<uint8_t, // respcount
+     {
+         return ipmi::responseResponseError();
+     }
++    std::shared_ptr<SensorNumMap> sensorNumMap;
++    details::getSensorNumMap(sensorNumMap);
++    std::array<size_t, 4> sensorsPerLun{};
++    if (sensorNumMap)
++    {
++        for (const auto& sensor : sensorNumMap->left)
++        {
++            sensorsPerLun[(sensor.first >> 8) & 0x3]++;
++        }
++    }
++
+     uint16_t numSensors{ipmi::getNumberOfSensors()};
+     if (operation.value_or(0) == getSdrCount)
+     {
+@@ -2420,30 +2431,7 @@ static ipmi::RspType<uint8_t, // respcount
+     else if (operation.value_or(0) == getSensorCount)
+     {
+         // Return the number of sensors attached to the LUN
+-        if ((ctx->lun == lun0) && (numSensors > 0))
+-        {
+-            sdrCount =
+-                (numSensors > maxSensorsPerLUN) ? maxSensorsPerLUN : numSensors;
+-        }
+-        else if ((ctx->lun == lun1) && (numSensors > maxSensorsPerLUN))
+-        {
+-            sdrCount = (numSensors > (2 * maxSensorsPerLUN))
+-                           ? maxSensorsPerLUN
+-                           : (numSensors - maxSensorsPerLUN) & maxSensorsPerLUN;
+-        }
+-        else if (ctx->lun == lun3)
+-        {
+-            if (numSensors <= maxIPMISensors)
+-            {
+-                sdrCount = (numSensors - (2 * maxSensorsPerLUN)) &
+-                           maxSensorsPerLUN;
+-            }
+-            else
+-            {
+-                throw std::out_of_range(
+-                    "Maximum number of IPMI sensors exceeded.");
+-            }
+-        }
++        sdrCount = std::min<size_t>(sensorsPerLun[ctx->lun & 0x3], 0xFF);
+     }
+     else
+     {
+@@ -2451,21 +2439,12 @@ static ipmi::RspType<uint8_t, // respcount
+     }
+ 
+     // Flag which LUNs have sensors associated
+-    if (numSensors > 0)
+-    {
+-        lunsAndDynamicPopulation |= 1;
+-    }
+-    if (numSensors > maxSensorsPerLUN)
++    for (uint8_t lun : {lun0, lun1, lun3})
+     {
+-        lunsAndDynamicPopulation |= 2;
+-    }
+-    if (numSensors >= (maxSensorsPerLUN * 2))
+-    {
+-        lunsAndDynamicPopulation |= 8;
+-    }
+-    if (numSensors > maxIPMISensors)
+-    {
+-        throw std::out_of_range("Maximum number of IPMI sensors exceeded.");
++        if (sensorsPerLun[lun] > 0)
++        {
++            lunsAndDynamicPopulation |= 1 << lun;
++        }
+     }
+ 
+     return ipmi::responseSuccess(sdrCount, lunsAndDynamicPopulation,
+-- 
+2.56.0
+
