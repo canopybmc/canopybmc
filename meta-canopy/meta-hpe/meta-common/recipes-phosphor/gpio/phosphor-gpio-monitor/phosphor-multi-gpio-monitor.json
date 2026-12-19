@@ -5,5 +5,117 @@
         "EventMon": "FALLING",
         "Target": "uid-button-toggle.service",
         "Continue": true
+    },
+    {
+        "Name": "Psu1Presence",
+        "LineName": "INST_PSU1",
+        "EventMon": "BOTH",
+        "Targets": {
+            "RISING": [
+                "psu-inserted@1.service"
+            ],
+            "FALLING": [
+                "psu-removed@1.service"
+            ]
+        },
+        "Continue": true
+    },
+    {
+        "Name": "Psu2Presence",
+        "LineName": "INST_PSU2",
+        "EventMon": "BOTH",
+        "Targets": {
+            "RISING": [
+                "psu-inserted@2.service"
+            ],
+            "FALLING": [
+                "psu-removed@2.service"
+            ]
+        },
+        "Continue": true
+    },
+    {
+        "Name": "Psu3Presence",
+        "LineName": "INST_PSU3",
+        "EventMon": "BOTH",
+        "Targets": {
+            "RISING": [
+                "psu-inserted@3.service"
+            ],
+            "FALLING": [
+                "psu-removed@3.service"
+            ]
+        },
+        "Continue": true
+    },
+    {
+        "Name": "Psu4Presence",
+        "LineName": "INST_PSU4",
+        "EventMon": "BOTH",
+        "Targets": {
+            "RISING": [
+                "psu-inserted@4.service"
+            ],
+            "FALLING": [
+                "psu-removed@4.service"
+            ]
+        },
+        "Continue": true
+    },
+    {
+        "Name": "Psu5Presence",
+        "LineName": "INST_PSU5",
+        "EventMon": "BOTH",
+        "Targets": {
+            "RISING": [
+                "psu-inserted@5.service"
+            ],
+            "FALLING": [
+                "psu-removed@5.service"
+            ]
+        },
+        "Continue": true
+    },
+    {
+        "Name": "Psu6Presence",
+        "LineName": "INST_PSU6",
+        "EventMon": "BOTH",
+        "Targets": {
+            "RISING": [
+                "psu-inserted@6.service"
+            ],
+            "FALLING": [
+                "psu-removed@6.service"
+            ]
+        },
+        "Continue": true
+    },
+    {
+        "Name": "Psu7Presence",
+        "LineName": "INST_PSU7",
+        "EventMon": "BOTH",
+        "Targets": {
+            "RISING": [
+                "psu-inserted@7.service"
+            ],
+            "FALLING": [
+                "psu-removed@7.service"
+            ]
+        },
+        "Continue": true
+    },
+    {
+        "Name": "Psu8Presence",
+        "LineName": "INST_PSU8",
+        "EventMon": "BOTH",
+        "Targets": {
+            "RISING": [
+                "psu-inserted@8.service"
+            ],
+            "FALLING": [
+                "psu-removed@8.service"
+            ]
+        },
+        "Continue": true
     }
 ]

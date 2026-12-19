@@ -1,0 +1,7 @@
+[Unit]
+Description=Read the FRU of inserted PSU %i
+After=xyz.openbmc_project.FruDevice.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/psu-fru-rescan.sh inserted %i
