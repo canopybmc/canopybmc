@@ -1,0 +1,7 @@
+[Unit]
+Description=Drop the FRU of removed PSU %i
+After=xyz.openbmc_project.FruDevice.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/psu-fru-rescan.sh removed %i
