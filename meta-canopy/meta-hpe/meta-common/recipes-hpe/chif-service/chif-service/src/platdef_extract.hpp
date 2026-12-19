@@ -70,7 +70,7 @@ inline constexpr size_t maxPlatDefSize = size_t{512} * 1024;
  */
 struct I2cSegmentMapping
 {
-    uint8_t cpldRegister; ///< Lower byte of CPLD.Byte, mux address 0x84-0x8B.
+    uint8_t cpldRegister; ///< Lower byte of CPLD.Byte, the mux address.
     uint8_t channelValue; ///< CPLD.SelectMask, the mux channel select value.
 
     bool operator==(const I2cSegmentMapping&) const = default;
@@ -84,6 +84,10 @@ struct I2cSegmentMapping
 
 /** @brief Directory where the GXP i2cmux devices appear in sysfs. */
 inline constexpr auto ahbSysfsPath = "/sys/devices/platform/ahb@80000000";
+/** @brief The register masks of the CPLD i2c mux controller. */
+inline constexpr auto muxRegMasksPath =
+    "/proc/device-tree/ahb@80000000/xreg@d1000000/mux-controller/"
+    "mux-reg-masks";
 inline constexpr std::string uefiPrimeMtdName("host-prime");
 
 /** @brief Builds the final segment to kernel I2C bus mapping.
@@ -92,12 +96,15 @@ inline constexpr std::string uefiPrimeMtdName("host-prime");
  *
  *  @param[in] segments - The segment mappings from the PlatDef.
  *  @param[in] muxRoot - The sysfs directory with the i2cmux devices.
+ *  @param[in] muxRegMasks - The mux-reg-masks property that gives the CPLD
+ *                           register of mux 0.
  *
  *  @return A map from BIOS segment ID to kernel bus number, e.g. segment 0x33
  *          to i2c-39.
  */
 [[nodiscard]] std::unordered_map<uint8_t, int> buildSegmentBusMap(
     const std::unordered_map<uint8_t, I2cSegmentMapping>& segments,
-    const std::filesystem::path& muxRoot = ahbSysfsPath);
+    const std::filesystem::path& muxRoot = ahbSysfsPath,
+    const std::filesystem::path& muxRegMasks = muxRegMasksPath);
 
 } // namespace chif
