@@ -18,6 +18,7 @@
 #include "uefi_fv.hpp"
 #include "wire.hpp"
 
+#include <endian.h>
 #include <zlib.h>
 
 #include <phosphor-logging/lg2.hpp>
@@ -28,6 +29,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <ios>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -137,13 +141,6 @@ constexpr size_t i2cEngineFixedSize = 48;
 constexpr size_t i2cEngineIdOffset = 16 + 16 + 4 + 1;
 constexpr size_t i2cSegmentSize = 32;
 
-/** @brief CPLD register base address for mux index 0.
- *
- *  Mux N maps to register base + N. Derived from the device tree
- *  mux-reg-masks property.
- */
-constexpr uint8_t cpldRegisterBase = 0x84;
-
 /** @brief APML firmware volume GUID. */
 constexpr EfiGuid apmlFvGuid = {
     0x7EBF5AB8,
@@ -181,6 +178,37 @@ std::optional<T> parseNumber(std::string_view s)
 uint16_t muxKey(uint8_t mux, uint8_t channel)
 {
     return static_cast<uint16_t>((mux << 8) | channel);
+}
+
+/** @brief Reads the CPLD register of mux index 0.
+ *
+ *  Mux N maps to register base + N. The base is the register offset of the
+ *  first mux-reg-masks entry, a big-endian cell.
+ *
+ *  @param[in] path - The mux-reg-masks property of the mux controller.
+ *
+ *  @return The base register, or nullopt if the property is unusable.
+ */
+std::optional<uint8_t> readCpldRegisterBase(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    uint32_t cell = 0;
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    if (!file.read(reinterpret_cast<char*>(&cell), sizeof(cell)))
+    {
+        lg2::warning("I2C map: cannot read the CPLD mux register from {PATH}",
+                     "PATH", path.string());
+        return std::nullopt;
+    }
+
+    const uint32_t base = be32toh(cell);
+    if (base > std::numeric_limits<uint8_t>::max())
+    {
+        lg2::warning("I2C map: CPLD mux register {REG} is out of range", "REG",
+                     lg2::hex, base);
+        return std::nullopt;
+    }
+    return static_cast<uint8_t>(base);
 }
 
 /** @brief Scans sysfs for i2cmux channel to bus mappings.
@@ -503,24 +531,30 @@ std::unordered_map<uint8_t, I2cSegmentMapping> parseI2cSegments(
 
 /** PlatDef maps each segment to a CPLD register and channel value, sysfs maps
  *  a mux index and channel number to a kernel bus. The mux index is the CPLD
- *  register minus cpldRegisterBase.
+ *  register minus the register of mux 0.
  */
 std::unordered_map<uint8_t, int> buildSegmentBusMap(
     const std::unordered_map<uint8_t, I2cSegmentMapping>& segments,
-    const std::filesystem::path& muxRoot)
+    const std::filesystem::path& muxRoot,
+    const std::filesystem::path& muxRegMasks)
 {
-    const auto muxTopology = scanMuxTopology(muxRoot);
     std::unordered_map<uint8_t, int> result;
+    const auto cpldRegisterBase = readCpldRegisterBase(muxRegMasks);
+    if (!cpldRegisterBase)
+    {
+        return result;
+    }
 
+    const auto muxTopology = scanMuxTopology(muxRoot);
     for (const auto& [segId, mapping] : segments)
     {
-        if (mapping.cpldRegister < cpldRegisterBase)
+        if (mapping.cpldRegister < *cpldRegisterBase)
         {
             continue;
         }
 
         const auto muxIndex =
-            static_cast<uint8_t>(mapping.cpldRegister - cpldRegisterBase);
+            static_cast<uint8_t>(mapping.cpldRegister - *cpldRegisterBase);
         auto it = muxTopology.find(muxKey(muxIndex, mapping.channelValue));
         if (it == muxTopology.end())
         {

@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <ios>
 #include <optional>
 #include <span>
 #include <string>
@@ -363,6 +364,8 @@ class MuxTopologyTest : public ::testing::Test
         fs::create_directory_symlink("../i2c-17", mux / "channel-3");
         fs::create_directory_symlink("../i2c-18", mux / "channel-4");
         fs::create_directories(root / "ahb@80000000:i2cmux@x");
+        masks = root / "mux-reg-masks";
+        setMasks(std::string("\0\0\0\x84\0\0\0\xff", 8));
     }
 
     void TearDown() override
@@ -370,7 +373,13 @@ class MuxTopologyTest : public ::testing::Test
         fs::remove_all(root);
     }
 
+    void setMasks(const std::string& cells)
+    {
+        std::ofstream(masks, std::ios::binary) << cells;
+    }
+
     fs::path root;
+    fs::path masks;
 };
 
 TEST_F(MuxTopologyTest, ResolvesSegmentsToBuses)
@@ -380,16 +389,39 @@ TEST_F(MuxTopologyTest, ResolvesSegmentsToBuses)
         {0x34, {0x86, 5}}, // no such channel
         {0x35, {0x10, 3}}, // below the CPLD register base
     };
-    auto map = buildSegmentBusMap(segments, root);
+    auto map = buildSegmentBusMap(segments, root, masks);
     ASSERT_EQ(map.size(), 1U);
     EXPECT_EQ(map.at(0x33), 17);
+}
+
+TEST_F(MuxTopologyTest, BaseComesFromDeviceTree)
+{
+    setMasks(std::string("\0\0\0\x74", 4));
+    std::unordered_map<uint8_t, I2cSegmentMapping> segments = {
+        {0x33, {0x76, 3}}, // mux 2, channel 3
+        {0x34, {0x86, 3}},
+    };
+    auto map = buildSegmentBusMap(segments, root, masks);
+    ASSERT_EQ(map.size(), 1U);
+    EXPECT_EQ(map.at(0x33), 17);
+}
+
+TEST_F(MuxTopologyTest, UnusableMasksGiveEmptyMap)
+{
+    std::unordered_map<uint8_t, I2cSegmentMapping> segments = {
+        {0x33, {0x86, 3}}};
+    setMasks(std::string("\0\0\x84", 3));
+    EXPECT_TRUE(buildSegmentBusMap(segments, root, masks).empty());
+    setMasks(std::string("\0\x01\0\x84", 4));
+    EXPECT_TRUE(buildSegmentBusMap(segments, root, masks).empty());
+    EXPECT_TRUE(buildSegmentBusMap(segments, root, root / "missing").empty());
 }
 
 TEST_F(MuxTopologyTest, MissingRootGivesEmptyMap)
 {
     std::unordered_map<uint8_t, I2cSegmentMapping> segments = {
         {0x33, {0x86, 3}}};
-    EXPECT_TRUE(buildSegmentBusMap(segments, root / "missing").empty());
+    EXPECT_TRUE(buildSegmentBusMap(segments, root / "missing", masks).empty());
 }
 
 TEST(Mtd, FindsPartitionByName)
