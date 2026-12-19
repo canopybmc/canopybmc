@@ -60,6 +60,10 @@ std::optional<std::span<const uint8_t>> ChifDaemon::process(
     }
 
     auto size = handler->handle(*req, tx);
+    if (!size && size.error() == Error::deferred)
+    {
+        return std::nullopt;
+    }
     if (!size)
     {
         packetStats.dropped(hdr, size.error());
@@ -69,6 +73,15 @@ std::optional<std::span<const uint8_t>> ChifDaemon::process(
     auto reply = std::span<const uint8_t>(tx).first(*size);
     packetStats.replied(hdr, reply);
     return reply;
+}
+
+void ChifDaemon::sendReply(const Header& req, std::span<const uint8_t> reply)
+{
+    packetStats.replied(req, reply);
+    if (auto sent = channel->write(reply); !sent)
+    {
+        lg2::error("CHIF TX failed: {ERR}", "ERR", sent.error().message());
+    }
 }
 
 bool ChifDaemon::pump()
