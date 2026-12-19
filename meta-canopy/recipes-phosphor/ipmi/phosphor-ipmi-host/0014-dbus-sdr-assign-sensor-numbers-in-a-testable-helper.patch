@@ -1,0 +1,319 @@
+From 36fa19d66355e4c3229f75ee116766602e21df2a Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:41:41 +0100
+Subject: [PATCH] dbus-sdr: assign sensor numbers in a testable helper
+
+getSensorNumMap() numbers the sensors in the order of their D-Bus paths,
+skipping number FFh of each LUN and all of LUN 2.
+
+Move the assignment into assignSensorNumbers() in sensorutils, which
+takes the numbers that are already assigned and the sensors that exist,
+and gives new sensors the lowest free numbers. getSensorNumMap() starts
+from an empty assignment every time, so the numbers stay the same as
+before. Add unit tests for it.
+
+When more sensors exist than IPMI can number, the extra sensors now get
+no number and an error is logged, instead of an out_of_range exception
+from every command that looks up a sensor.
+
+The helper can also keep numbers across changes of the sensor tree,
+which a following change uses.
+
+Tested: Ran the unit tests, including new tests for the sensor number
+assignment. Not tested on hardware yet; "ipmitool sdr elist" should list
+the same sensor numbers as before.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/sdrutils.cpp                     | 37 ++++------
+ dbus-sdr/sensorutils.cpp                  | 62 ++++++++++++++++
+ include/dbus-sdr/sensorutils.hpp          | 24 +++++++
+ meson.build                               |  1 +
+ test/dbus-sdr/sensorcommands_unittest.cpp | 86 +++++++++++++++++++++++
+ 5 files changed, 188 insertions(+), 22 deletions(-)
+
+diff --git a/dbus-sdr/sdrutils.cpp b/dbus-sdr/sdrutils.cpp
+index e735526..9e352b1 100644
+--- a/dbus-sdr/sdrutils.cpp
++++ b/dbus-sdr/sdrutils.cpp
+@@ -16,6 +16,8 @@
+ 
+ #include "dbus-sdr/sdrutils.hpp"
+ 
++#include "dbus-sdr/sensorutils.hpp"
++
+ #include <ipmid/utils.hpp>
+ #include <nlohmann/json.hpp>
+ #include <phosphor-logging/lg2.hpp>
+@@ -251,30 +253,21 @@ bool getSensorNumMap(std::shared_ptr<SensorNumMap>& sensorNumMap)
+     }
+     prevSensorUpdatedIndex = curSensorUpdatedIndex;
+ 
+-    sensorNumMapPtr = std::make_shared<SensorNumMap>();
+-
+-    uint16_t sensorNum = 0;
+-    uint16_t sensorIndex = 0;
++    std::vector<std::string> present;
++    present.reserve(sensorTree->size());
+     for (const auto& sensor : *sensorTree)
+     {
+-        sensorNumMapPtr->insert(
+-            SensorNumMap::value_type(sensorNum, sensor.first));
+-        sensorIndex++;
+-        if (sensorIndex == maxSensorsPerLUN)
+-        {
+-            sensorIndex = lun1Sensor0;
+-        }
+-        else if (sensorIndex == (lun1Sensor0 | maxSensorsPerLUN))
+-        {
+-            // Skip assigning LUN 0x2 any sensors
+-            sensorIndex = lun3Sensor0;
+-        }
+-        else if (sensorIndex == (lun3Sensor0 | maxSensorsPerLUN))
+-        {
+-            // this is an error, too many IPMI sensors
+-            throw std::out_of_range("Maximum number of IPMI sensors exceeded.");
+-        }
+-        sensorNum = sensorIndex;
++        present.push_back(sensor.first);
++    }
++
++    // Number the sensors in the order of their paths.
++    std::map<std::string, uint16_t> assigned;
++    ipmi::assignSensorNumbers(assigned, present);
++
++    sensorNumMapPtr = std::make_shared<SensorNumMap>();
++    for (const auto& [path, number] : assigned)
++    {
++        sensorNumMapPtr->insert(SensorNumMap::value_type(number, path));
+     }
+     sensorNumMap = sensorNumMapPtr;
+     sensorNumMapUpdated = true;
+diff --git a/dbus-sdr/sensorutils.cpp b/dbus-sdr/sensorutils.cpp
+index fee9d50..989f39e 100644
+--- a/dbus-sdr/sensorutils.cpp
++++ b/dbus-sdr/sensorutils.cpp
+@@ -20,6 +20,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <set>
+ 
+ namespace ipmi
+ {
+@@ -325,4 +326,65 @@ uint8_t getScaledIPMIValue(const double value, const double max,
+     return scaleIPMIValueFromDouble(value, mValue, rExp, bValue, bExp, bSigned);
+ }
+ 
++bool isAssignableSensorNumber(uint16_t sensorNumber)
++{
++    uint8_t lun = sensorNumber >> 8;
++    return (sensorNumber & 0xFF) != 0xFF && (lun == 0 || lun == 1 || lun == 3);
++}
++
++bool assignSensorNumbers(std::map<std::string, uint16_t>& assigned,
++                         const std::vector<std::string>& present)
++{
++    constexpr uint16_t lastSensorNumber = 0x3FE;
++
++    std::set<uint16_t> used;
++    for (const auto& [path, number] : assigned)
++    {
++        used.insert(number);
++    }
++    const std::set<std::string> presentPaths(present.begin(), present.end());
++
++    bool changed = false;
++    uint16_t candidate = 0;
++    for (const auto& path : present)
++    {
++        if (assigned.contains(path))
++        {
++            continue;
++        }
++
++        while (
++            candidate <= lastSensorNumber &&
++            (!isAssignableSensorNumber(candidate) || used.contains(candidate)))
++        {
++            candidate++;
++        }
++
++        uint16_t number = candidate;
++        if (candidate > lastSensorNumber)
++        {
++            // Reuse the lowest number of a sensor that is gone.
++            auto absent = std::ranges::min_element(
++                assigned, {}, [&presentPaths](const auto& entry) {
++                    return std::pair(presentPaths.contains(entry.first),
++                                     entry.second);
++                });
++            if (absent == assigned.end() ||
++                presentPaths.contains(absent->first))
++            {
++                lg2::error("No IPMI sensor number left for {PATH}", "PATH",
++                           path);
++                continue;
++            }
++            number = absent->second;
++            assigned.erase(absent);
++        }
++
++        assigned.emplace(path, number);
++        used.insert(number);
++        changed = true;
++    }
++    return changed;
++}
++
+ } // namespace ipmi
+diff --git a/include/dbus-sdr/sensorutils.hpp b/include/dbus-sdr/sensorutils.hpp
+index 51fbeaf..7103e4b 100644
+--- a/include/dbus-sdr/sensorutils.hpp
++++ b/include/dbus-sdr/sensorutils.hpp
+@@ -19,6 +19,9 @@
+ #include <cmath>
+ #include <cstdint>
+ #include <iostream>
++#include <map>
++#include <string>
++#include <vector>
+ 
+ namespace ipmi
+ {
+@@ -37,4 +40,25 @@ uint8_t scaleIPMIValueFromDouble(const double value, const int16_t mValue,
+ 
+ uint8_t getScaledIPMIValue(const double value, const double max,
+                            const double min);
++
++/** @brief Check whether a sensor number can be assigned to a sensor
++ *
++ *  The sensor number carries the LUN in bits 9:8. Number FFh is reserved
++ *  in every LUN, and LUN 2 is not used for sensors.
++ */
++bool isAssignableSensorNumber(uint16_t sensorNumber);
++
++/** @brief Assign sensor numbers to sensors that do not have one yet
++ *
++ *  Sensors in @p assigned keep their numbers, also while they are absent.
++ *  New sensors get the lowest free number, in the order of @p present.
++ *  When all numbers are taken, the number of an absent sensor is reused;
++ *  if there is none, the sensor gets no number.
++ *
++ *  @param[in,out] assigned - sensor path to sensor number
++ *  @param[in] present - paths of the sensors that exist now
++ *  @return true if @p assigned changed
++ */
++bool assignSensorNumbers(std::map<std::string, uint16_t>& assigned,
++                         const std::vector<std::string>& present);
+ } // namespace ipmi
+diff --git a/meson.build b/meson.build
+index 87b1bf1..8cf8428 100644
+--- a/meson.build
++++ b/meson.build
+@@ -272,6 +272,7 @@ if get_option('dynamic-sensors').disabled() and not get_option(
+         'dbus-sdr/storagecommands.cpp',
+         'dbus-sdr/sdrutils.cpp',
+         'dbus-sdr/selrecord.cpp',
++        'dbus-sdr/sensorutils.cpp',
+     ]
+ endif
+ 
+diff --git a/test/dbus-sdr/sensorcommands_unittest.cpp b/test/dbus-sdr/sensorcommands_unittest.cpp
+index bcd2f44..03bfa67 100644
+--- a/test/dbus-sdr/sensorcommands_unittest.cpp
++++ b/test/dbus-sdr/sensorcommands_unittest.cpp
+@@ -487,3 +487,89 @@ TEST(sensorUtils, TestRanges)
+     // because they are tested through actual use, relating "x" to "y".
+     testRanges();
+ }
++
++TEST(sensorUtils, AssignableSensorNumbers)
++{
++    EXPECT_TRUE(ipmi::isAssignableSensorNumber(0x000));
++    EXPECT_TRUE(ipmi::isAssignableSensorNumber(0x0FE));
++    EXPECT_FALSE(ipmi::isAssignableSensorNumber(0x0FF));
++    EXPECT_TRUE(ipmi::isAssignableSensorNumber(0x100));
++    EXPECT_FALSE(ipmi::isAssignableSensorNumber(0x1FF));
++    EXPECT_FALSE(ipmi::isAssignableSensorNumber(0x200));
++    EXPECT_FALSE(ipmi::isAssignableSensorNumber(0x2FE));
++    EXPECT_TRUE(ipmi::isAssignableSensorNumber(0x300));
++    EXPECT_TRUE(ipmi::isAssignableSensorNumber(0x3FE));
++    EXPECT_FALSE(ipmi::isAssignableSensorNumber(0x3FF));
++    EXPECT_FALSE(ipmi::isAssignableSensorNumber(0x400));
++}
++
++TEST(sensorUtils, SensorNumbersStayWhenSensorsComeAndGo)
++{
++    std::map<std::string, uint16_t> assigned;
++
++    // Host off: only BMC sensors
++    EXPECT_TRUE(ipmi::assignSensorNumbers(assigned, {"/s/fan/b", "/s/t/d"}));
++    EXPECT_EQ(assigned.at("/s/fan/b"), 0);
++    EXPECT_EQ(assigned.at("/s/t/d"), 1);
++
++    // Host on: sensors sorting before and between the others appear
++    EXPECT_TRUE(ipmi::assignSensorNumbers(
++        assigned, {"/s/a/cpu", "/s/fan/b", "/s/fan/c", "/s/t/d"}));
++    EXPECT_EQ(assigned.at("/s/fan/b"), 0);
++    EXPECT_EQ(assigned.at("/s/t/d"), 1);
++    EXPECT_EQ(assigned.at("/s/a/cpu"), 2);
++    EXPECT_EQ(assigned.at("/s/fan/c"), 3);
++
++    // Host off again: nothing changes, absent sensors keep their numbers
++    EXPECT_FALSE(ipmi::assignSensorNumbers(assigned, {"/s/fan/b", "/s/t/d"}));
++    EXPECT_EQ(assigned.at("/s/a/cpu"), 2);
++
++    // Known sensors only: nothing changes
++    EXPECT_FALSE(ipmi::assignSensorNumbers(
++        assigned, {"/s/a/cpu", "/s/fan/b", "/s/fan/c", "/s/t/d"}));
++    EXPECT_EQ(assigned.size(), 4);
++}
++
++TEST(sensorUtils, SensorNumbersFillHolesAndSkipReservedNumbers)
++{
++    std::map<std::string, uint16_t> assigned{{"/a", 0}, {"/b", 2}};
++    EXPECT_TRUE(ipmi::assignSensorNumbers(assigned, {"/a", "/c", "/d"}));
++    EXPECT_EQ(assigned.at("/c"), 1);
++    EXPECT_EQ(assigned.at("/d"), 3);
++
++    assigned = {{"/a", 0xFE}};
++    for (uint16_t n = 0; n < 0xFE; n++)
++    {
++        assigned.emplace("/x" + std::to_string(n), n);
++    }
++    EXPECT_TRUE(ipmi::assignSensorNumbers(assigned, {"/new"}));
++    EXPECT_EQ(assigned.at("/new"), 0x100);
++}
++
++TEST(sensorUtils, SensorNumbersReuseAbsentSensorsWhenFull)
++{
++    std::map<std::string, uint16_t> assigned;
++    std::vector<std::string> present;
++    for (uint16_t n = 0; n <= 0x3FE; n++)
++    {
++        if (ipmi::isAssignableSensorNumber(n))
++        {
++            assigned.emplace("/x" + std::to_string(n), n);
++            if (n != 0x105)
++            {
++                present.push_back("/x" + std::to_string(n));
++            }
++        }
++    }
++    EXPECT_EQ(assigned.size(), 765);
++
++    present.push_back("/new");
++    EXPECT_TRUE(ipmi::assignSensorNumbers(assigned, present));
++    EXPECT_EQ(assigned.at("/new"), 0x105);
++    EXPECT_FALSE(assigned.contains("/x261"));
++
++    // No absent sensor left: the new sensor gets no number
++    present.push_back("/x261");
++    EXPECT_FALSE(ipmi::assignSensorNumbers(assigned, present));
++    EXPECT_FALSE(assigned.contains("/x261"));
++}
+-- 
+2.56.0
+
