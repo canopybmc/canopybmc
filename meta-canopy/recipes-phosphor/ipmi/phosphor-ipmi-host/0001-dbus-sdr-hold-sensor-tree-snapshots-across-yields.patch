@@ -1,0 +1,437 @@
+From 265f18cc9e6c881c068ce8feeb681e376d103a0c Mon Sep 17 00:00:00 2001
+From: Ana Bobillo <anabobillo3@gmail.com>
+Date: Sat, 31 Oct 2026 00:06:22 +0100
+Subject: [PATCH] dbus-sdr: hold sensor tree snapshots across yields
+
+sensorcommands.cpp kept its own copy of the sensor tree in a static
+SensorSubTree: getSensorSubtree(SensorSubTree&) refreshed it by
+assignment, and the sensorAdded/sensorRemoved matches cleared it.
+getSensorsByEntityId() iterates that map and calls getSensorMap() for
+each temperature sensor, which yields on GetManagedObjects. A sensor
+added or removed meanwhile clears the map under the loop, which then
+reads the freed path strings and walks past the end of the emptied
+map (DCMI Get Sensor Info and Get Temperature Readings).
+
+sdrutils.cpp already caches the tree in a shared_ptr that its own
+matches reset, so whoever holds the pointer keeps a valid tree. Expose
+the cached snapshot as shared_ptr<const SensorSubTree>, read the tree
+through that pointer everywhere, and drop the static copy and
+getSensorSubtree(SensorSubTree&). Handlers no longer copy the whole
+tree on every call, and getNumberOfSensors() counts the current tree
+rather than a copy that is empty at startup and after every sensor
+change, when Get SDR Repository Info left the sensors out of its
+record count.
+
+getIpmiDecoratorPaths() returned a reference to a static optional that
+the same matches reset, so callers had to copy the set before each
+use. Return a shared_ptr snapshot instead, log D-Bus fetch errors, and
+add resetIpmiDecoratorPaths() for the matches.
+
+Tested: ran ipmid (ASan build, dynamic sensor provider only) on a
+private D-Bus with stub mapper and sensor services, plus meson unit
+tests (session/closesession, message, entitymap_json,
+dbus-sdr/sensorcommands) and hybrid-sensors/dynamic-storages-only
+builds:
+- Sensor count via Get SDR Repository Info (0x0A 0x20, 2 type-12 SDRs
+  plus sensors) and Get Device SDR Info (0x04 0x20 op 0) with 2
+  sensors at startup, +1 added via InterfacesAdded (3), and -2 removed
+  via InterfacesRemoved (1):
+  - before: Get SDR Repository Info reported recordCount 2 (0 sensors)
+    at startup, 2 after add, and 2 after remove
+  - after: Get SDR Repository Info reported recordCount 4 (2 sensors)
+    at startup, 5 (3 sensors) after add, and 3 (1 sensor) after remove;
+    Get Device SDR Info reported 2, 3, and 1
+- DCMI Get Sensor Info (temperature, entity 0x37) while the sensor
+  service emits InterfacesAdded before answering GetManagedObjects:
+  - before: heap-use-after-free in getSensorTypeFromPath() called from
+    getSensorsByEntityId(); ipmid aborts
+  - after: completion code 00, no ASan report; the next request fetches
+    the sensor tree and decorator paths again
+- Decorator path fetch error: verified lg2::error logs the D-Bus error
+  and the failed fetch is not cached (retried on the next request)
+
+Change-Id: Iafe981f8ce6dc80786f4f8b1c8985ad07df419e9
+Signed-off-by: Ana Bobillo <anabobillo3@gmail.com>
+Upstream-Status: Submitted [https://gerrit.openbmc.org/c/openbmc/phosphor-host-ipmid/+/97215]
+---
+ dbus-sdr/sdrutils.cpp               | 63 ++++++++++++++---------------
+ dbus-sdr/sensorcommands.cpp         | 61 ++++++++++++++--------------
+ include/dbus-sdr/sdrutils.hpp       | 24 ++++++++---
+ include/dbus-sdr/sensorcommands.hpp |  2 -
+ 4 files changed, 80 insertions(+), 70 deletions(-)
+
+diff --git a/dbus-sdr/sdrutils.cpp b/dbus-sdr/sdrutils.cpp
+index d6e7a47..e735526 100644
+--- a/dbus-sdr/sdrutils.cpp
++++ b/dbus-sdr/sdrutils.cpp
+@@ -122,9 +122,9 @@ static void filterSensors(SensorSubTree& subtree)
+                   subtree.end());
+ }
+ 
+-uint16_t getSensorSubtree(std::shared_ptr<SensorSubTree>& subtree)
++uint16_t getSensorSubtree(std::shared_ptr<const SensorSubTree>& subtree)
+ {
+-    static std::shared_ptr<SensorSubTree> sensorTreePtr;
++    static std::shared_ptr<const SensorSubTree> sensorTreePtr;
+     static uint16_t sensorUpdatedIndex = 0;
+     std::shared_ptr<sdbusplus::asio::connection> dbus = getSdBus();
+     static sdbusplus::match sensorAdded(
+@@ -145,12 +145,12 @@ uint16_t getSensorSubtree(std::shared_ptr<SensorSubTree>& subtree)
+         return sensorUpdatedIndex;
+     }
+ 
+-    sensorTreePtr = std::make_shared<SensorSubTree>();
++    auto newSensorTree = std::make_shared<SensorSubTree>();
+ 
+     static constexpr const int32_t depth = 2;
+ 
+-    auto lbdUpdateSensorTree = [&dbus](const char* path,
+-                                       const auto& interfaces) {
++    auto lbdUpdateSensorTree = [&dbus, &newSensorTree](const char* path,
++                                                       const auto& interfaces) {
+         auto mapperCall = dbus->new_method_call(
+             ObjectMapper::default_service, ObjectMapper::instance_path,
+             ObjectMapper::interface, ObjectMapper::method_names::get_sub_tree);
+@@ -174,7 +174,7 @@ uint16_t getSensorSubtree(std::shared_ptr<SensorSubTree>& subtree)
+             std::fprintf(stderr, "IPMI updated: %zu sensors under %s\n",
+                          sensorTreePartial.size(), path);
+         }
+-        sensorTreePtr->merge(std::move(sensorTreePartial));
++        newSensorTree->merge(std::move(sensorTreePartial));
+         return true;
+     };
+ 
+@@ -207,7 +207,7 @@ uint16_t getSensorSubtree(std::shared_ptr<SensorSubTree>& subtree)
+             boost::container::flat_map<std::string, std::vector<std::string>>
+                 connectionMap{
+                     {"", {sensor.second.propertyInterfaces.begin()->first}}};
+-            sensorTreePtr->emplace(sensor.second.sensorPath, connectionMap);
++            newSensorTree->emplace(sensor.second.sensorPath, connectionMap);
+         }
+     }
+ 
+@@ -219,10 +219,11 @@ uint16_t getSensorSubtree(std::shared_ptr<SensorSubTree>& subtree)
+         return sensorUpdatedIndex;
+     }
+ 
+-    filterSensors(*sensorTreePtr);
++    filterSensors(*newSensorTree);
+     // Add VR control as optional search path.
+     (void)lbdUpdateSensorTree("/xyz/openbmc_project/vr", vrInterfaces);
+ 
++    sensorTreePtr = std::move(newSensorTree);
+     subtree = sensorTreePtr;
+     sensorUpdatedIndex++;
+     // The SDR is being regenerated, wipe the old stats
+@@ -236,7 +237,7 @@ bool getSensorNumMap(std::shared_ptr<SensorNumMap>& sensorNumMap)
+     static std::shared_ptr<SensorNumMap> sensorNumMapPtr;
+     bool sensorNumMapUpdated = false;
+     static uint16_t prevSensorUpdatedIndex = 0;
+-    std::shared_ptr<SensorSubTree> sensorTree;
++    std::shared_ptr<const SensorSubTree> sensorTree;
+     uint16_t curSensorUpdatedIndex = details::getSensorSubtree(sensorTree);
+     if (!sensorTree)
+     {
+@@ -281,19 +282,6 @@ bool getSensorNumMap(std::shared_ptr<SensorNumMap>& sensorNumMap)
+ }
+ } // namespace details
+ 
+-bool getSensorSubtree(SensorSubTree& subtree)
+-{
+-    std::shared_ptr<SensorSubTree> sensorTree;
+-    details::getSensorSubtree(sensorTree);
+-    if (!sensorTree)
+-    {
+-        return false;
+-    }
+-
+-    subtree = *sensorTree;
+-    return true;
+-}
+-
+ #ifdef FEATURE_HYBRID_SENSORS
+ // Static sensors are listed in sensor-gen.cpp.
+ ipmi::sensor::IdInfoMap::const_iterator findStaticSensor(
+@@ -446,22 +434,23 @@ std::map<std::string, Value> getEntityManagerProperties(const char* path,
+     return properties;
+ }
+ 
++static std::shared_ptr<const std::unordered_set<std::string>>
++    ipmiDecoratorPathsCache;
++
+ // Fetch the ipmiDecoratorPaths to get the list of dbus objects that
+ // have ipmi decorator to prevent unnecessary dbus call to fetch the info
+-std::optional<std::unordered_set<std::string>>& getIpmiDecoratorPaths(
+-    const std::optional<ipmi::Context::ptr>& ctx)
++std::shared_ptr<const std::unordered_set<std::string>> getIpmiDecoratorPaths(
++    ipmi::Context::ptr ctx)
+ {
+-    static std::optional<std::unordered_set<std::string>> ipmiDecoratorPaths;
+-
+-    if (!ctx.has_value() || ipmiDecoratorPaths != std::nullopt)
++    if (ipmiDecoratorPathsCache)
+     {
+-        return ipmiDecoratorPaths;
++        return ipmiDecoratorPathsCache;
+     }
+ 
+     using Paths = std::vector<std::string>;
+     boost::system::error_code ec;
+     Paths paths = ipmi::callDbusMethod<Paths>(
+-        *ctx, ec, ObjectMapper::default_service, ObjectMapper::instance_path,
++        ctx, ec, ObjectMapper::default_service, ObjectMapper::instance_path,
+         ObjectMapper::interface, ObjectMapper::method_names::get_sub_tree_paths,
+         "/", int32_t(0),
+         std::array<const char*, 1>{
+@@ -469,12 +458,20 @@ std::optional<std::unordered_set<std::string>>& getIpmiDecoratorPaths(
+ 
+     if (ec)
+     {
+-        return ipmiDecoratorPaths;
++        lg2::error("Failed to fetch IPMI decorator paths, error: {ERROR}",
++                   "ERROR", ec.message());
++        return std::make_shared<const std::unordered_set<std::string>>();
+     }
+ 
+-    ipmiDecoratorPaths =
+-        std::unordered_set<std::string>(paths.begin(), paths.end());
+-    return ipmiDecoratorPaths;
++    ipmiDecoratorPathsCache =
++        std::make_shared<const std::unordered_set<std::string>>(
++            paths.begin(), paths.end());
++    return ipmiDecoratorPathsCache;
++}
++
++void resetIpmiDecoratorPaths()
++{
++    ipmiDecoratorPathsCache.reset();
+ }
+ 
+ const std::string* getSensorConfigurationInterface(
+diff --git a/dbus-sdr/sensorcommands.cpp b/dbus-sdr/sensorcommands.cpp
+index c25eac5..5433440 100644
+--- a/dbus-sdr/sensorcommands.cpp
++++ b/dbus-sdr/sensorcommands.cpp
+@@ -140,8 +140,7 @@ static sdbusplus::match sensorAdded(
+     "type='signal',member='InterfacesAdded',arg0path='/xyz/openbmc_project/"
+     "sensors/'",
+     [](sdbusplus::message_t&) {
+-        getSensorTree().clear();
+-        getIpmiDecoratorPaths(/*ctx=*/std::nullopt).reset();
++        resetIpmiDecoratorPaths();
+         sdrLastAdd = std::chrono::duration_cast<std::chrono::seconds>(
+                          std::chrono::system_clock::now().time_since_epoch())
+                          .count();
+@@ -152,8 +151,7 @@ static sdbusplus::match sensorRemoved(
+     "type='signal',member='InterfacesRemoved',arg0path='/xyz/openbmc_project/"
+     "sensors/'",
+     [](sdbusplus::message_t&) {
+-        getSensorTree().clear();
+-        getIpmiDecoratorPaths(/*ctx=*/std::nullopt).reset();
++        resetIpmiDecoratorPaths();
+         sdrLastRemove = std::chrono::duration_cast<std::chrono::seconds>(
+                             std::chrono::system_clock::now().time_since_epoch())
+                             .count();
+@@ -163,8 +161,9 @@ ipmi::Cc getSensorConnection(ipmi::Context::ptr ctx, uint8_t sensnum,
+                              std::string& connection, std::string& path,
+                              std::vector<std::string>* interfaces)
+ {
+-    auto& sensorTree = getSensorTree();
+-    if (!getSensorSubtree(sensorTree) && sensorTree.empty())
++    std::shared_ptr<const SensorSubTree> sensorTree;
++    details::getSensorSubtree(sensorTree);
++    if (!sensorTree)
+     {
+         return ipmi::ccResponseError;
+     }
+@@ -180,7 +179,7 @@ ipmi::Cc getSensorConnection(ipmi::Context::ptr ctx, uint8_t sensnum,
+         return ipmi::ccInvalidFieldRequest;
+     }
+ 
+-    for (const auto& sensor : sensorTree)
++    for (const auto& sensor : *sensorTree)
+     {
+         if (path == sensor.first)
+         {
+@@ -194,12 +193,6 @@ ipmi::Cc getSensorConnection(ipmi::Context::ptr ctx, uint8_t sensnum,
+     return 0;
+ }
+ 
+-SensorSubTree& getSensorTree()
+-{
+-    static SensorSubTree sensorTree;
+-    return sensorTree;
+-}
+-
+ // this keeps track of deassertions for sensor event status command. A
+ // deassertion can only happen if an assertion was seen first.
+ static boost::container::flat_map<
+@@ -2132,7 +2125,13 @@ bool constructVrSdr(ipmi::Context::ptr ctx,
+ 
+ uint16_t getNumberOfSensors()
+ {
+-    return std::min(getSensorTree().size(), maxIPMISensors);
++    std::shared_ptr<const SensorSubTree> sensorTree;
++    details::getSensorSubtree(sensorTree);
++    if (!sensorTree)
++    {
++        return 0;
++    }
++    return std::min(sensorTree->size(), maxIPMISensors);
+ }
+ 
+ static int getSensorDataRecord(
+@@ -2311,14 +2310,15 @@ static ipmi::RspType<uint8_t, // respcount
+     ipmiSensorGetDeviceSdrInfo(ipmi::Context::ptr ctx,
+                                std::optional<uint8_t> operation)
+ {
+-    auto& sensorTree{getSensorTree()};
++    std::shared_ptr<const SensorSubTree> sensorTree;
+     uint8_t sdrCount{};
+     // Sensors are dynamically allocated
+     uint8_t lunsAndDynamicPopulation{0x80};
+     constexpr uint8_t getSdrCount{1};
+     constexpr uint8_t getSensorCount{0};
+ 
+-    if (!getSensorSubtree(sensorTree) || sensorTree.empty())
++    details::getSensorSubtree(sensorTree);
++    if (!sensorTree || sensorTree->empty())
+     {
+         return ipmi::responseResponseError();
+     }
+@@ -2469,19 +2469,19 @@ ipmi::RspType<uint16_t,            // next record ID
+         return ipmi::responseInvalidReservationId();
+     }
+ 
+-    auto& sensorTree = getSensorTree();
+-    if (!getSensorSubtree(sensorTree) && sensorTree.empty())
++    std::shared_ptr<const SensorSubTree> sensorTree;
++    details::getSensorSubtree(sensorTree);
++    if (!sensorTree)
+     {
+         lg2::error("ipmiStorageGetSDR: getSensorSubtree error");
+         return ipmi::responseResponseError();
+     }
+ 
+-    auto& ipmiDecoratorPaths = getIpmiDecoratorPaths(ctx);
++    auto ipmiDecoratorPaths = getIpmiDecoratorPaths(ctx);
+ 
+     std::vector<uint8_t> record;
+-    int nextRecordId = getSensorDataRecord(
+-        ctx, ipmiDecoratorPaths.value_or(std::unordered_set<std::string>()),
+-        record, recordID, offset + bytesToRead);
++    int nextRecordId = getSensorDataRecord(ctx, *ipmiDecoratorPaths, record,
++                                           recordID, offset + bytesToRead);
+ 
+     if (nextRecordId < 0)
+     {
+@@ -2537,16 +2537,19 @@ std::tuple<uint8_t,                // Total of instance sensors
+         return std::make_tuple(totalInstSensor, sensorList);
+     }
+ 
+-    auto& sensorTree = getSensorTree();
+-    if (!getSensorSubtree(sensorTree) && sensorTree.empty())
++    // Hold snapshots of the sensor tree and the decorator paths: getSensorMap()
++    // yields, and the sensorAdded/sensorRemoved matches may replace both then.
++    std::shared_ptr<const SensorSubTree> sensorTree;
++    details::getSensorSubtree(sensorTree);
++    if (!sensorTree)
+     {
+         return std::make_tuple(totalInstSensor, sensorList);
+     }
+ 
+-    auto& ipmiDecoratorPaths = getIpmiDecoratorPaths(ctx);
++    auto ipmiDecoratorPaths = getIpmiDecoratorPaths(ctx);
+ 
+     size_t invalidSensorNumberErrCount = 0;
+-    for (const auto& sensor : sensorTree)
++    for (const auto& sensor : *sensorTree)
+     {
+         const std::string& sensorObjPath = sensor.first;
+         const auto& sensorTypeValue = getSensorTypeFromPath(sensorObjPath);
+@@ -2580,10 +2583,8 @@ std::tuple<uint8_t,                // Total of instance sensors
+          * Get the Entity ID, Entity Instance information which are configured
+          * in the Entity-Manager.
+          */
+-        updateIpmiFromAssociation(
+-            sensorObjPath,
+-            ipmiDecoratorPaths.value_or(std::unordered_set<std::string>()),
+-            sensorMap, entityIdValue, entityInstanceValue);
++        updateIpmiFromAssociation(sensorObjPath, *ipmiDecoratorPaths, sensorMap,
++                                  entityIdValue, entityInstanceValue);
+ 
+         if (entityIdValue == match->first || entityIdValue == match->second)
+         {
+diff --git a/include/dbus-sdr/sdrutils.hpp b/include/dbus-sdr/sdrutils.hpp
+index 7d1cb93..66508e2 100644
+--- a/include/dbus-sdr/sdrutils.hpp
++++ b/include/dbus-sdr/sdrutils.hpp
+@@ -26,6 +26,7 @@
+ #include <exception>
+ #include <filesystem>
+ #include <map>
++#include <memory>
+ #include <optional>
+ #include <string>
+ #include <unordered_set>
+@@ -274,17 +275,19 @@ inline IPMIWriteTable sdrWriteTable;
+  * /xyz/openbmc_project/sensors or /xyz/openbmc_project/extsensors. It will
+  * optionally search VR typed sensors under /xyz/openbmc_project/vr
+  *
++ * The tree is cached until sensors are added or removed, which may happen at
++ * any yield. Keep the subtree pointer for as long as the tree is used: it
++ * stays valid when the cache is replaced.
++ *
+  * @return the updated amount of times any of "sensors" or "extsensors" sensor
+  * paths updated successfully, previous amount if all failed. The "vr"
+  * sensor path is optional, and does not participate in the return value.
+  */
+-uint16_t getSensorSubtree(std::shared_ptr<SensorSubTree>& subtree);
++uint16_t getSensorSubtree(std::shared_ptr<const SensorSubTree>& subtree);
+ 
+ bool getSensorNumMap(std::shared_ptr<SensorNumMap>& sensorNumMap);
+ } // namespace details
+ 
+-bool getSensorSubtree(SensorSubTree& subtree);
+-
+ #ifdef FEATURE_HYBRID_SENSORS
+ ipmi::sensor::IdInfoMap::const_iterator findStaticSensor(
+     const std::string& path);
+@@ -348,8 +351,19 @@ std::optional<std::map<std::string, std::vector<std::string>>>
+ std::map<std::string, Value> getEntityManagerProperties(const char* path,
+                                                         const char* interface);
+ 
+-std::optional<std::unordered_set<std::string>>& getIpmiDecoratorPaths(
+-    const std::optional<ipmi::Context::ptr>& ctx);
++/**
++ * Get the paths of the D-Bus objects that have the IPMI decorator.
++ *
++ * The paths are cached until resetIpmiDecoratorPaths() is called. The cache
++ * may be reset at any yield, so hold the returned pointer for as long as the
++ * set is used.
++ *
++ * @return the paths; an empty set if they could not be fetched
++ */
++std::shared_ptr<const std::unordered_set<std::string>> getIpmiDecoratorPaths(
++    ipmi::Context::ptr ctx);
++
++void resetIpmiDecoratorPaths();
+ 
+ const std::string* getSensorConfigurationInterface(
+     const std::map<std::string, std::vector<std::string>>&
+diff --git a/include/dbus-sdr/sensorcommands.hpp b/include/dbus-sdr/sensorcommands.hpp
+index b64cbef..bd75168 100644
+--- a/include/dbus-sdr/sensorcommands.hpp
++++ b/include/dbus-sdr/sensorcommands.hpp
+@@ -107,8 +107,6 @@ namespace ipmi
+ 
+ uint16_t getNumberOfSensors();
+ 
+-SensorSubTree& getSensorTree();
+-
+ ipmi::Cc getSensorConnection(ipmi::Context::ptr ctx, uint8_t sensnum,
+                              std::string& connection, std::string& path,
+                              std::vector<std::string>* interfaces = nullptr);
+-- 
+2.56.0
+
