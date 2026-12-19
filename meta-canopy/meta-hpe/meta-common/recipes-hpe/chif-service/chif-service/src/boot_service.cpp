@@ -47,6 +47,9 @@ constexpr auto oneTimeBootPath =
  */
 constexpr std::chrono::milliseconds syncDelay{200};
 
+constexpr std::chrono::seconds lookupRetryDelay{5};
+constexpr int maxLookupAttempts = 24;
+
 /** @brief Sets a flag for the lifetime of the guard. */
 class [[nodiscard]] FlagGuard
 {
@@ -86,6 +89,17 @@ sdbusplus::async::task<> BootService::run()
     sdbusplus::async::match changes(
         ctx, rules::type::signal() + rules::path_namespace(bootPath) +
                  rules::member("PropertiesChanged"));
+
+    // The settings may reach the mapper after this service starts. Until
+    // then no PropertiesChanged arrives, so look for them a while.
+    for (int attempt = 1; attempt < maxLookupAttempts; ++attempt)
+    {
+        if (co_await settingsService())
+        {
+            break;
+        }
+        co_await sdbusplus::async::sleep_for(ctx, lookupRetryDelay);
+    }
 
     co_await sync();
     while (!ctx.stop_requested())
