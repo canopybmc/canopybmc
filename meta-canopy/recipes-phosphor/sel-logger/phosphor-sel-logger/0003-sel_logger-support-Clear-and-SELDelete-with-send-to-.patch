@@ -1,0 +1,231 @@
+From ed9241837e23677671aca68a099501caa87bfaa3 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:33:56 +0100
+Subject: [PATCH] sel_logger: support Clear and SELDelete with send-to-logger
+
+With send-to-logger, sel-logger does not register the Clear and
+SELDelete methods of xyz.openbmc_project.Logging.IPMI. The IPMI Clear
+SEL command calls Clear and fails, and a SEL entry cannot be deleted
+over IPMI.
+
+Implement both on the logging entries that hold SEL records, the ones
+whose AdditionalData carries a RECORD_TYPE:
+
+- Clear deletes all of them, but no other entries of the event log.
+- SELDelete (with sel-delete) deletes the entry whose Id is the record
+  ID, and fails with ResourceNotFound if that entry is not a SEL
+  record.
+
+Both update the SEL erase time stamp in /var/lib/ipmi/sel_erase_time,
+as they do for the SEL files.
+
+Tested: Built with send-to-logger enabled and disabled, and with
+sel-delete enabled and disabled. Not tested on hardware yet; to be
+verified with busctl calls of Clear and SELDelete and checking that
+only the SEL entries under /xyz/openbmc_project/logging are removed.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ src/sel_logger.cpp | 157 +++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 138 insertions(+), 19 deletions(-)
+
+diff --git a/src/sel_logger.cpp b/src/sel_logger.cpp
+index b614856..73d8de6 100644
+--- a/src/sel_logger.cpp
++++ b/src/sel_logger.cpp
+@@ -28,6 +28,11 @@
+ #ifdef SEL_LOGGER_ENABLE_SEL_DELETE
+ #include <xyz/openbmc_project/Common/error.hpp>
+ #endif
++#ifdef SEL_LOGGER_SEND_TO_LOGGING_SERVICE
++#include <xyz/openbmc_project/Logging/Entry/common.hpp>
++#include <xyz/openbmc_project/Object/Delete/common.hpp>
++#include <xyz/openbmc_project/ObjectMapper/common.hpp>
++#endif
+ #ifdef SEL_LOGGER_MONITOR_THRESHOLD_ALARM_EVENTS
+ #include <threshold_alarm_event_monitor.hpp>
+ #endif
+@@ -41,6 +46,24 @@
+ #include <iostream>
+ #include <sstream>
+ 
++static void saveClearSelTimestamp()
++{
++    int fd = open("/var/lib/ipmi/sel_erase_time",
++                  O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
++    if (fd < 0)
++    {
++        std::cerr << "Failed to open file\n";
++        return;
++    }
++
++    if (futimens(fd, NULL) < 0)
++    {
++        std::cerr << "Failed to update SEL cleared timestamp: "
++                  << std::string(strerror(errno));
++    }
++    close(fd);
++}
++
+ #ifndef SEL_LOGGER_SEND_TO_LOGGING_SERVICE
+ static bool getSELLogFiles(std::vector<std::filesystem::path>& selLogFiles)
+ {
+@@ -63,24 +86,6 @@ static bool getSELLogFiles(std::vector<std::filesystem::path>& selLogFiles)
+     return !selLogFiles.empty();
+ }
+ 
+-static void saveClearSelTimestamp()
+-{
+-    int fd = open("/var/lib/ipmi/sel_erase_time",
+-                  O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+-    if (fd < 0)
+-    {
+-        std::cerr << "Failed to open file\n";
+-        return;
+-    }
+-
+-    if (futimens(fd, NULL) < 0)
+-    {
+-        std::cerr << "Failed to update SEL cleared timestamp: "
+-                  << std::string(strerror(errno));
+-    }
+-    close(fd);
+-}
+-
+ #ifdef SEL_LOGGER_ENABLE_SEL_DELETE
+ std::vector<uint16_t> nextRecordsCache;
+ 
+@@ -328,6 +333,109 @@ void clearSelLogFiles()
+ #endif
+ #endif
+ 
++#ifdef SEL_LOGGER_SEND_TO_LOGGING_SERVICE
++using LoggingEntryCommon =
++    sdbusplus::common::xyz::openbmc_project::logging::Entry;
++using ObjectDelete = sdbusplus::common::xyz::openbmc_project::object::Delete;
++using ObjectMapper = sdbusplus::common::xyz::openbmc_project::ObjectMapper;
++
++static sdbusplus::object_path loggingPath()
++{
++    return sdbusplus::object_path(LoggingEntryCommon::namespace_path::value);
++}
++
++// The logging entries that are SEL records carry a RECORD_TYPE.
++static bool isSelEntry(std::shared_ptr<sdbusplus::asio::connection> conn,
++                       const sdbusplus::object_path& path)
++{
++    sdbusplus::message_t get = conn->new_method_call(
++        LoggingEntryCommon::default_service, path.str.c_str(),
++        "org.freedesktop.DBus.Properties", "Get");
++    get.append(LoggingEntryCommon::interface,
++               LoggingEntryCommon::property_names::additional_data);
++    std::variant<std::map<std::string, std::string>> additionalData;
++    conn->call(get).read(additionalData);
++    return std::get<std::map<std::string, std::string>>(additionalData)
++        .contains("RECORD_TYPE");
++}
++
++static void deleteLogEntry(std::shared_ptr<sdbusplus::asio::connection> conn,
++                           const sdbusplus::object_path& path)
++{
++    sdbusplus::message_t remove = conn->new_method_call(
++        LoggingEntryCommon::default_service, path.str.c_str(),
++        ObjectDelete::interface, ObjectDelete::method_names::delete_);
++    conn->call(remove);
++}
++
++static void clearSelLogEntries(
++    std::shared_ptr<sdbusplus::asio::connection> conn)
++{
++    saveClearSelTimestamp();
++
++    std::vector<std::string> paths;
++    sdbusplus::message_t getPaths = conn->new_method_call(
++        ObjectMapper::default_service, ObjectMapper::instance_path,
++        ObjectMapper::interface,
++        ObjectMapper::method_names::get_sub_tree_paths);
++    getPaths.append(loggingPath().str, int32_t(0),
++                    std::vector<std::string>{LoggingEntryCommon::interface});
++    try
++    {
++        conn->call(getPaths).read(paths);
++    }
++    catch (const sdbusplus::exception_t& e)
++    {
++        // The mapper fails the call when there are no entries.
++        return;
++    }
++
++    // Delete only the SEL records, not the other entries of the event log.
++    for (const auto& path : paths)
++    {
++        try
++        {
++            const sdbusplus::object_path entry(path);
++            if (isSelEntry(conn, entry))
++            {
++                deleteLogEntry(conn, entry);
++            }
++        }
++        catch (const sdbusplus::exception_t& e)
++        {
++            std::cerr << "Failed to delete " << path << ": " << e.what()
++                      << "\n";
++        }
++    }
++}
++
++#ifdef SEL_LOGGER_ENABLE_SEL_DELETE
++static void selDeleteLogEntry(std::shared_ptr<sdbusplus::asio::connection> conn,
++                              const uint16_t& recordId)
++{
++    // The record ID of a SEL record is the Id of its logging entry.
++    const auto path =
++        loggingPath() / LoggingEntryCommon::namespace_path::entry /
++        std::to_string(recordId);
++    try
++    {
++        if (!isSelEntry(conn, path))
++        {
++            throw sdbusplus::xyz::openbmc_project::Common::Error::
++                ResourceNotFound();
++        }
++        deleteLogEntry(conn, path);
++    }
++    catch (const sdbusplus::exception::SdBusError& e)
++    {
++        throw sdbusplus::xyz::openbmc_project::Common::Error::
++            ResourceNotFound();
++    }
++    saveClearSelTimestamp();
++}
++#endif
++#endif
++
+ void toHexStr(const std::vector<uint8_t>& data, std::string& hexStr)
+ {
+     std::stringstream stream;
+@@ -477,7 +585,18 @@ int main(int, char*[])
+             return selAddOemRecord(conn, message, selData, recordType);
+         });
+ 
+-#ifndef SEL_LOGGER_SEND_TO_LOGGING_SERVICE
++#ifdef SEL_LOGGER_SEND_TO_LOGGING_SERVICE
++    // Clear SEL entries
++    ifaceAddSel->register_method("Clear", [conn]() {
++        clearSelLogEntries(conn);
++    });
++#ifdef SEL_LOGGER_ENABLE_SEL_DELETE
++    // Delete a SEL entry
++    ifaceAddSel->register_method("SELDelete", [conn](const uint16_t& recordId) {
++        return selDeleteLogEntry(conn, recordId);
++    });
++#endif
++#else
+     // Clear SEL entries
+     ifaceAddSel->register_method("Clear", []() { clearSelLogFiles(); });
+ #ifdef SEL_LOGGER_ENABLE_SEL_DELETE
+-- 
+2.56.0
+
