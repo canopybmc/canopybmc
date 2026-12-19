@@ -19,8 +19,8 @@ Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
 ---
  drivers/soc/hpe/Kconfig          |  16 +
  drivers/soc/hpe/Makefile         |   1 +
- drivers/soc/hpe/gxp-power-ctrl.c | 555 +++++++++++++++++++++++++++++++
- 3 files changed, 572 insertions(+)
+ drivers/soc/hpe/gxp-power-ctrl.c | 608 +++++++++++++++++++++++++++++++
+ 3 files changed, 625 insertions(+)
  create mode 100644 drivers/soc/hpe/gxp-power-ctrl.c
 
 diff --git a/drivers/soc/hpe/Kconfig b/drivers/soc/hpe/Kconfig
@@ -59,10 +59,10 @@ index a7e25539f99d..62994d7b35ee 100644
 +obj-$(CONFIG_SOC_HPE_GXP_POWER_CTRL)	+= gxp-power-ctrl.o
 diff --git a/drivers/soc/hpe/gxp-power-ctrl.c b/drivers/soc/hpe/gxp-power-ctrl.c
 new file mode 100644
-index 000000000000..0e3569cdc038
+index 000000000000..a6b07bcc22ca
 --- /dev/null
 +++ b/drivers/soc/hpe/gxp-power-ctrl.c
-@@ -0,0 +1,555 @@
+@@ -0,0 +1,608 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * HPE GXP host power controller driver
@@ -93,6 +93,9 @@ index 000000000000..0e3569cdc038
 + *   1. Set boot_control to 0x00 (hold host boot gate)
 + *   2. SoC release cycle: clear byte, then re-set bit 3
 + *   3. Block host power-on (clear power_state bit 3)
++ *
++ * On a chipset wake (SLP_S4 deasserted) while PGOOD is low:
++ *   1. Allow host power-on (power_state bit 3)
 + *
 + * On probe (BMC boot, host off):
 + *   1. Set PSU enable to 0xFF
@@ -129,6 +132,7 @@ index 000000000000..0e3569cdc038
 +#include <linux/platform_device.h>
 +#include <linux/regmap.h>
 +#include <linux/soc/hpe/gxp-regs.h>
++#include <linux/spinlock.h>
 +
 +/* GPIO line indices */
 +#define POWER_CTRL_POWER_BUTTON	0
@@ -141,9 +145,11 @@ index 000000000000..0e3569cdc038
 +	struct gpio_chip gc;
 +	struct gpio_desc *vpbtn_gpio;
 +	struct gpio_desc *pgood_gpio;
++	struct gpio_desc *slp_gpio;	/* optional, chipset SLP_S4 state */
 +	struct regmap *espi_map;	/* optional, Intel/AMD only */
 +	void __iomem *xreg_base;	/* XREG register base */
 +	void __iomem *csm_base;		/* CSM register base */
++	spinlock_t power_state_lock;	/* XREG_POWER_STATE read-modify-write */
 +	u16 server_id;
 +	int pgood_irq;
 +	u32 irq_mask;		/* bitmask of enabled virtual IRQs */
@@ -240,6 +246,8 @@ index 000000000000..0e3569cdc038
 +					  bool allow)
 +{
 +	u8 val;
++
++	guard(spinlock_irqsave)(&pctrl->power_state_lock);
 +
 +	val = readb(pctrl->xreg_base + XREG_POWER_STATE);
 +	if (allow)
@@ -457,6 +465,23 @@ index 000000000000..0e3569cdc038
 +	return IRQ_HANDLED;
 +}
 +
++/*
++ * The chipset wakes up while the host is off, e.g. for the power cycle
++ * after a full reset or for a wake event. Let the CPLD power on the host.
++ */
++static irqreturn_t gxp_power_ctrl_slp_irq(int irq, void *data)
++{
++	struct gxp_power_ctrl *pctrl = data;
++
++	if (gpiod_get_value_cansleep(pctrl->slp_gpio) > 0 &&
++	    gpiod_get_value(pctrl->pgood_gpio) <= 0) {
++		gxp_power_ctrl_allow_power_on(pctrl, true);
++		dev_dbg(pctrl->gc.parent, "chipset wake, power-on allowed\n");
++	}
++
++	return IRQ_HANDLED;
++}
++
 +static void gxp_power_ctrl_iounmap(void *base)
 +{
 +	iounmap(base);
@@ -546,6 +571,14 @@ index 000000000000..0e3569cdc038
 +		return dev_err_probe(dev, PTR_ERR(pctrl->pgood_gpio),
 +				     "failed to get pgood gpio\n");
 +
++	/* Get SLP GPIO (input from XREG, high while the chipset is awake) */
++	pctrl->slp_gpio = devm_gpiod_get_optional(dev, "slp", GPIOD_IN);
++	if (IS_ERR(pctrl->slp_gpio))
++		return dev_err_probe(dev, PTR_ERR(pctrl->slp_gpio),
++				     "failed to get slp gpio\n");
++
++	spin_lock_init(&pctrl->power_state_lock);
++
 +	/* Setup GPIO controller with IRQ chip for event forwarding */
 +	pctrl->gc.label = "gxp-power-ctrl";
 +	pctrl->gc.parent = dev;
@@ -593,8 +626,28 @@ index 000000000000..0e3569cdc038
 +	/* Initial platform configuration */
 +	gxp_power_ctrl_init_platform(pctrl);
 +
-+	dev_info(dev, "ready, server_id=0x%03x pgood=%d espi=%s\n",
++	/* Requested after init, so a wake latched before probe is dropped */
++	if (pctrl->slp_gpio) {
++		int irq = gpiod_to_irq(pctrl->slp_gpio);
++
++		if (irq > 0)
++			ret = devm_request_threaded_irq(dev, irq, NULL,
++							gxp_power_ctrl_slp_irq,
++							IRQF_TRIGGER_RISING |
++							IRQF_TRIGGER_FALLING |
++							IRQF_ONESHOT,
++							"gxp-power-ctrl-slp",
++							pctrl);
++		else
++			ret = irq;
++		if (ret < 0)
++			dev_warn(dev, "failed to request slp irq: %d\n", ret);
++	}
++
++	dev_info(dev, "ready, server_id=0x%03x pgood=%d slp=%d espi=%s\n",
 +		 pctrl->server_id, gpiod_get_value(pctrl->pgood_gpio),
++		 pctrl->slp_gpio ?
++			gpiod_get_value_cansleep(pctrl->slp_gpio) : -1,
 +		 pctrl->espi_map ? "yes" : "no");
 +
 +	return 0;

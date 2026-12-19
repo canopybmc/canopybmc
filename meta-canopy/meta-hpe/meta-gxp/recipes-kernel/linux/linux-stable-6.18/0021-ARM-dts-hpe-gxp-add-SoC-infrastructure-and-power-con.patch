@@ -16,14 +16,14 @@ Signed-off-by: Christian Walter <christian.walter@9elements.com>
 Signed-off-by: Georg Hackel <georg.hackel@9elements.com>
 Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
 ---
- arch/arm/boot/dts/hpe/hpe-gxp.dts | 165 +++++++++++++++++++++++++++++-
- 1 file changed, 161 insertions(+), 4 deletions(-)
+ arch/arm/boot/dts/hpe/hpe-gxp.dts | 166 +++++++++++++++++++++++++++++-
+ 1 file changed, 162 insertions(+), 4 deletions(-)
 
 diff --git a/arch/arm/boot/dts/hpe/hpe-gxp.dts b/arch/arm/boot/dts/hpe/hpe-gxp.dts
-index d1cdb46f8489..70ec023169cc 100644
+index d1cdb46f8489..ce5763b6d7a9 100644
 --- a/arch/arm/boot/dts/hpe/hpe-gxp.dts
 +++ b/arch/arm/boot/dts/hpe/hpe-gxp.dts
-@@ -99,6 +99,164 @@ vic1: interrupt-controller@80f00000 {
+@@ -99,6 +99,165 @@ vic1: interrupt-controller@80f00000 {
  			#interrupt-cells = <1>;
  		};
  
@@ -148,6 +148,7 @@ index d1cdb46f8489..70ec023169cc 100644
 +			hpe,espi = <&espi>;
 +			vpbtn-gpios = <&fn2 0 0>;
 +			pgood-gpios = <&fn2 1 0>;
++			slp-gpios = <&xreg 61 0>;
 +			gpio-controller;
 +			#gpio-cells = <2>;
 +			gpio-line-names = "power-ctrl-out", "power-ctrl-good", "reset-out",
@@ -188,7 +189,7 @@ index d1cdb46f8489..70ec023169cc 100644
  		uarta: serial@c00000e0 {
  			compatible = "ns16550a";
  			reg = <0xc00000e0 0x8>;
-@@ -351,10 +509,9 @@ umac1: ethernet@c0005000 {
+@@ -351,10 +510,9 @@ umac1: ethernet@c0005000 {
  
  		fanctrl: fan-controller@c1000c00 {
  			compatible = "hpe,gxp-fan-ctrl";

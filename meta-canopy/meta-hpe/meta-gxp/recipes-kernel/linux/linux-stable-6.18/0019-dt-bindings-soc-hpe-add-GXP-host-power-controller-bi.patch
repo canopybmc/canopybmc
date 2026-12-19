@@ -13,16 +13,16 @@ Upstream-Status: Pending
 Signed-off-by: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
 Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
 ---
- .../bindings/soc/hpe/hpe,gxp-power-ctrl.yaml  | 98 +++++++++++++++++++
- 1 file changed, 98 insertions(+)
+ .../bindings/soc/hpe/hpe,gxp-power-ctrl.yaml  | 105 ++++++++++++++++++
+ 1 file changed, 105 insertions(+)
  create mode 100644 Documentation/devicetree/bindings/soc/hpe/hpe,gxp-power-ctrl.yaml
 
 diff --git a/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-power-ctrl.yaml b/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-power-ctrl.yaml
 new file mode 100644
-index 000000000000..07137edff254
+index 000000000000..5e7777f33f84
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/soc/hpe/hpe,gxp-power-ctrl.yaml
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,105 @@
 +# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 +%YAML 1.2
 +---
@@ -83,6 +83,12 @@ index 000000000000..07137edff254
 +    maxItems: 1
 +    description: GPIO for host power good signal (input, monitored for state changes)
 +
++  slp-gpios:
++    maxItems: 1
++    description:
++      GPIO for the chipset SLP_S4 state (input, high while the chipset is
++      awake). A wake while the host is off allows the CPLD to power it on.
++
 +  gpio-controller: true
 +
 +  "#gpio-cells":
@@ -116,6 +122,7 @@ index 000000000000..07137edff254
 +        hpe,espi = <&espi>;
 +        vpbtn-gpios = <&fn2 0 GPIO_ACTIVE_HIGH>;
 +        pgood-gpios = <&fn2 1 GPIO_ACTIVE_HIGH>;
++        slp-gpios = <&xreg 61 GPIO_ACTIVE_HIGH>;
 +        gpio-controller;
 +        #gpio-cells = <2>;
 +        gpio-line-names = "power-ctrl-out", "power-ctrl-good", "reset-out",
