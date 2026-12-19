@@ -9,4 +9,5 @@ SRC_URI:append = " \
     file://0006-dbus-sdr-cancel-the-SDR-reservation-when-sensors-cha.patch \
     file://0007-dbus-sdr-follow-the-specification-for-the-Platform-E.patch \
     file://0008-dbus-sdr-accept-IPMI-1.0-Platform-Event-messages.patch \
+    file://0009-dbus-sdr-implement-Add-SEL-Entry.patch \
     "

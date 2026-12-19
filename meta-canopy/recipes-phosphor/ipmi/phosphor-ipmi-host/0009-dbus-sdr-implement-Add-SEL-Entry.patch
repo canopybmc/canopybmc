@@ -1,0 +1,148 @@
+From 82a4e0f92c2fb5a7f1bc8395d035978a11fa8bcd Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:35:10 +0100
+Subject: [PATCH] dbus-sdr: implement Add SEL Entry
+
+The dbus-sdr Add SEL Entry handler cancels the SEL reservation and
+returns record ID FFFFh, but stores nothing. Records that host software
+adds, for example OS events or OEM records, are lost.
+
+Add the record through phosphor-sel-logger. System event records with
+AddExtended, which keeps the generator ID, sensor type, sensor number,
+event type and direction, and event data. The record comes from outside
+the BMC, so it has no sensor path.
+OEM records C0h-DFh with IpmiSelAddOem and the manufacturer ID and OEM
+data, E0h-FFh with IpmiSelAddOem and the 13 OEM bytes.
+
+Return the record ID sel-logger assigns, and out of space if it returns
+FFFFh, and CCh for reserved record types. The SEL assigns the record ID
+and time stamp, as the specification asks. The EvM revision is not
+stored, AddExtended has no argument for it.
+
+Tested: Built with dynamic sensors and ran the unit tests. Not tested
+on hardware yet; to be verified with "ipmitool raw 0x0a 0x44 0xff 0xff
+0x02 0 0 0 0 0x41 0x00 0x04 0x20 0x42 0x6f 0xa1 0xca 0xfe" and checking
+the new journal or phosphor-logging entry of sel-logger.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/storagecommands.cpp         | 74 +++++++++++++++++++++++-----
+ include/dbus-sdr/storagecommands.hpp | 11 +++++
+ 2 files changed, 74 insertions(+), 11 deletions(-)
+
+diff --git a/dbus-sdr/storagecommands.cpp b/dbus-sdr/storagecommands.cpp
+index b3928ca..408a8cc 100644
+--- a/dbus-sdr/storagecommands.cpp
++++ b/dbus-sdr/storagecommands.cpp
+@@ -1136,23 +1136,75 @@ ipmi::RspType<uint16_t,                   // Next Record ID
+     return ipmi::responseUnspecifiedError();
+ }
+ 
+-/*
+-Unused arguments
+-  uint16_t recordID, uint8_t recordType, uint32_t timestamp,
+-  uint16_t generatorID, uint8_t evmRev, uint8_t sensorType, uint8_t sensorNum,
+-  uint8_t eventType, uint8_t eventData1, uint8_t eventData2,
+-  uint8_t eventData3
+-*/
++ipmi::Cc addSelRecord(
++    ipmi::Context::ptr ctx,
++    const std::array<uint8_t, ipmi::sel::selRecordSize>& record,
++    uint16_t& recordId)
++{
++    using namespace dynamic_sensors::ipmi::sel;
++    uint8_t recordType = record[2];
++    boost::system::error_code ec;
++
++    if (recordType == systemEvent)
++    {
++        // The record comes from outside the BMC and has no sensor path.
++        uint16_t generatorId = record[7] | (record[8] << 8);
++        std::vector<uint8_t> eventData(record.begin() + 13, record.end());
++        recordId = ipmi::callDbusMethod<uint16_t>(
++            ctx, ec, ipmiSELObject, ipmiSELPath, ipmiSELAddInterface,
++            "AddExtended", ipmiSELAddMessage, std::string(), eventData,
++            generatorId, record[12], record[10], record[11]);
++    }
++    else if (recordType >= oemTsEventFirst && recordType <= oemTsEventLast)
++    {
++        // Manufacturer ID and OEM data after the time stamp
++        std::vector<uint8_t> oemData(record.begin() + 7, record.end());
++        recordId = ipmi::callDbusMethod<uint16_t>(
++            ctx, ec, ipmiSELObject, ipmiSELPath, ipmiSELAddInterface,
++            "IpmiSelAddOem", ipmiSELAddMessage, oemData, recordType);
++    }
++    else if (recordType >= oemEventFirst)
++    {
++        std::vector<uint8_t> oemData(record.begin() + 3, record.end());
++        recordId = ipmi::callDbusMethod<uint16_t>(
++            ctx, ec, ipmiSELObject, ipmiSELPath, ipmiSELAddInterface,
++            "IpmiSelAddOem", ipmiSELAddMessage, oemData, recordType);
++    }
++    else
++    {
++        return ipmi::ccInvalidFieldRequest;
++    }
++
++    if (ec)
++    {
++        lg2::error("Failed to add a SEL record: {ERROR}", "ERROR",
++                   ec.message());
++        return ipmi::ccUnspecifiedError;
++    }
++    if (recordId == ipmi::sel::lastEntry)
++    {
++        lg2::error("Failed to add a SEL record: the SEL is full");
++        return ipmi::ccOutOfSpace;
++    }
++    return ipmi::ccSuccess;
++}
++
+ ipmi::RspType<uint16_t> ipmiStorageAddSELEntry(
+-    uint16_t, uint8_t, uint32_t, uint16_t, uint8_t, uint8_t, uint8_t, uint8_t,
+-    uint8_t, uint8_t, uint8_t)
++    ipmi::Context::ptr ctx,
++    const std::array<uint8_t, ipmi::sel::selRecordSize>& record)
+ {
+     // Per the IPMI spec, need to cancel any reservation when a SEL entry is
+     // added
+     cancelSELReservation();
+ 
+-    uint16_t responseID = 0xFFFF;
+-    return ipmi::responseSuccess(responseID);
++    // The SEL assigns the record ID and the time stamp.
++    uint16_t recordId = 0;
++    if (ipmi::Cc cc = addSelRecord(ctx, record, recordId);
++        cc != ipmi::ccSuccess)
++    {
++        return ipmi::response(cc);
++    }
++    return ipmi::responseSuccess(recordId);
+ }
+ 
+ ipmi::RspType<uint8_t> ipmiStorageClearSEL(
+diff --git a/include/dbus-sdr/storagecommands.hpp b/include/dbus-sdr/storagecommands.hpp
+index e23b621..789a99c 100644
+--- a/include/dbus-sdr/storagecommands.hpp
++++ b/include/dbus-sdr/storagecommands.hpp
+@@ -132,5 +132,16 @@ std::vector<uint8_t> getType8SDRs(
+     ipmi::sensor::EntityInfoMap::const_iterator& entity, uint16_t recordId);
+ std::vector<uint8_t> getType12SDRs(uint16_t index, uint16_t recordId);
+ std::vector<uint8_t> getNMDiscoverySDR(uint16_t index, uint16_t recordId);
++
++/** @brief Add a SEL record through phosphor-sel-logger
++ *  @param[in] ctx - IPMI context
++ *  @param[in] record - the 16-byte SEL record; its record ID and time stamp
++ *                      are ignored
++ *  @param[out] recordId - record ID of the new SEL entry
++ *  @return IPMI completion code
++ */
++ipmi::Cc addSelRecord(ipmi::Context::ptr ctx,
++                      const std::array<uint8_t, 16>& record,
++                      uint16_t& recordId);
+ } // namespace storage
+ } // namespace ipmi
+-- 
+2.56.0
+
