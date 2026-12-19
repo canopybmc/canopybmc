@@ -1,0 +1,76 @@
+From 958925031e995cdeee6ac72c15def09b4235d438 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:35:36 +0100
+Subject: [PATCH] dbus-sdr: log Platform Event messages in the SEL
+
+The dbus-sdr Platform Event handler validates the event message and
+drops it. Events that host software or other controllers send this way,
+for example the panic event of the Linux IPMI driver, never reach the
+SEL. On builds with dynamic sensors the handler usually answers instead,
+but only because ipmid happens to load libipmi20 after libdynamiccmds,
+and that handler decodes every request in the system interface format.
+
+Log the event as a system event record with its generator ID, sensor
+type, sensor number, event type and direction, and event data, like Add
+SEL Entry does. Event data bytes the requester did not send are
+recorded as unspecified (FFh).
+
+Tested: Built with dynamic sensors and ran the unit tests. Not tested
+on hardware yet; to be verified with "ipmitool raw 0x04 0x02 0x04 0x20
+0x43 0x6f 0x01 0xff 0xff" over LAN, which must add a record with
+generator ID 81h.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/sensorcommands.cpp | 27 ++++++++++++++++++++++++++-
+ 1 file changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/dbus-sdr/sensorcommands.cpp b/dbus-sdr/sensorcommands.cpp
+index 56a35a4..5c233b7 100644
+--- a/dbus-sdr/sensorcommands.cpp
++++ b/dbus-sdr/sensorcommands.cpp
+@@ -753,7 +753,7 @@ ipmi::RspType<> ipmiSenPlatformEvent(ipmi::Context::ptr ctx,
+     uint8_t eventData1 = 0;
+     std::optional<uint8_t> eventData2 = 0;
+     std::optional<uint8_t> eventData3 = 0;
+-    [[maybe_unused]] uint16_t generatorID = 0;
++    uint16_t generatorID = 0;
+     ipmi::ChannelInfo chInfo;
+ 
+     if (ipmi::getChannelInfo(ctx->channel, chInfo) != ipmi::ccSuccess)
+@@ -812,6 +812,31 @@ ipmi::RspType<> ipmiSenPlatformEvent(ipmi::Context::ptr ctx,
+         return ipmi::responseInvalidFieldRequest();
+     }
+ 
++    // Log the event as a system event record. Event data bytes that were
++    // not sent are unspecified (FFh).
++    std::array<uint8_t, 16> record{};
++    record[2] = 0x02; // system event record
++    record[7] = generatorID & 0xFF;
++    record[8] = generatorID >> 8;
++    record[9] = evmRev;
++    record[10] = sensorType;
++    record[11] = sensorNum;
++    record[12] = eventType;
++    record[13] = eventData1;
++    record[14] = eventData2.value_or(0xFF);
++    record[15] = eventData3.value_or(0xFF);
++
++    // Per the IPMI spec, need to cancel any reservation when a SEL entry is
++    // added
++    cancelSELReservation();
++
++    uint16_t recordId = 0;
++    if (ipmi::Cc cc = ipmi::storage::addSelRecord(ctx, record, recordId);
++        cc != ipmi::ccSuccess)
++    {
++        return ipmi::response(cc);
++    }
++
+     return ipmi::responseSuccess();
+ }
+ 
+-- 
+2.56.0
+
