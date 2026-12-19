@@ -1,0 +1,38 @@
+From 306cfac3846c65881aba17d8b826958582ccf81d Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:15:39 +0100
+Subject: [PATCH] dbus-sdr: count every record in Get Device SDR Info
+
+With operation 1, Get Device SDR Info returns the number of SDRs in the
+device. The handler subtracts one from the count, so it reports one
+record less than Get SDR Repository Info and than a walk with Get SDR
+returns.
+
+Report the full count.
+
+Tested: Built with dynamic sensors and ran the unit tests. Not tested
+on hardware yet; to be verified by comparing "ipmitool raw 0x04 0x20
+0x01" with the number of records "ipmitool raw 0x0a 0x23" walks.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/sensorcommands.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/dbus-sdr/sensorcommands.cpp b/dbus-sdr/sensorcommands.cpp
+index 6d4d2c2..db4088e 100644
+--- a/dbus-sdr/sensorcommands.cpp
++++ b/dbus-sdr/sensorcommands.cpp
+@@ -2357,7 +2357,7 @@ static ipmi::RspType<uint8_t, // respcount
+     uint16_t numSensors{ipmi::getNumberOfSensors()};
+     if (operation.value_or(0) == getSdrCount)
+     {
+-        sdrCount = numSensors + ipmi::sensor::getOtherSensorsCount(ctx) - 1;
++        sdrCount = numSensors + ipmi::sensor::getOtherSensorsCount(ctx);
+     }
+     else if (operation.value_or(0) == getSensorCount)
+     {
+-- 
+2.56.0
+
