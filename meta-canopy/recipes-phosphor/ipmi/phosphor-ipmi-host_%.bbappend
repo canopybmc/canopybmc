@@ -12,4 +12,8 @@ SRC_URI:append = " \
     file://0009-dbus-sdr-implement-Add-SEL-Entry.patch \
     file://0010-dbus-sdr-log-Platform-Event-messages-in-the-SEL.patch \
     file://0011-sensorhandler-leave-Platform-Event-to-dbus-sdr-with-.patch \
+    file://0012-dbus-sdr-optionally-read-the-SEL-from-phosphor-loggi.patch \
     "
+
+# phosphor-sel-logger keeps the SEL in phosphor-logging with dbus-logging.
+EXTRA_OEMESON:append:df-dbus-logging = " -Dsel-phosphor-logging=enabled"

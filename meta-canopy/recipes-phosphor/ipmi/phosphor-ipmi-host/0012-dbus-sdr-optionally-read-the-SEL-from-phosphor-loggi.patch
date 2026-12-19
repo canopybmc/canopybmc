@@ -1,0 +1,854 @@
+From 5e65c03e6e128db411de62dd613245137693e998 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:39:58 +0100
+Subject: [PATCH] dbus-sdr: optionally read the SEL from phosphor-logging
+
+With phosphor-sel-logger built with send-to-logger, SEL events become
+phosphor-logging entries and /var/log/ipmi_sel is never written. Get
+SEL Info and Get SEL Entry only read that file, so the SEL always looks
+empty over IPMI, while Redfish shows the events.
+
+Add the sel-phosphor-logging option, disabled by default, which keeps
+the current behaviour. With it, Get SEL Info and Get SEL Entry read the
+phosphor-logging entries whose AdditionalData carries a RECORD_TYPE, as
+sel-logger writes them:
+
+- The record ID is the Id of the logging entry, the same ID that
+  sel-logger returns when it adds the record.
+- System records with SENSOR_TYPE (sel-logger AddExtended) use the
+  stored sensor type, number and event type. Records of BMC sensors get
+  them from the sensor path, like the file-based code does.
+- OEM records C0h-DFh carry the manufacturer ID and OEM data, E0h-FFh
+  the 13 OEM bytes.
+- Get SEL Info reports the newest entry time as last add time, and the
+  erase time that sel-logger records.
+- Get SEL Entry also supports partial reads.
+
+The conversion into SEL records has no D-Bus dependencies and unit
+tests. The handlers cache the records and drop the cache when logging
+entries are added or removed.
+
+Tested: Built with and without the option and ran the unit tests,
+including the new dbus-sdr/selrecord test. Not tested on hardware yet;
+to be verified with "ipmitool sel info" and "ipmitool sel list" on a
+system with sel-logger send-to-logger, compared with the Redfish event
+log.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/meson.build                 |  10 +
+ dbus-sdr/selrecord.cpp               | 177 ++++++++++++++++
+ dbus-sdr/storagecommands.cpp         | 296 +++++++++++++++++++++++++++
+ include/dbus-sdr/selrecord.hpp       |  54 +++++
+ meson.build                          |   7 +-
+ meson.options                        |   9 +
+ test/dbus-sdr/selrecord_unittest.cpp | 117 +++++++++++
+ test/meson.build                     |  13 ++
+ 8 files changed, 682 insertions(+), 1 deletion(-)
+ create mode 100644 dbus-sdr/selrecord.cpp
+ create mode 100644 include/dbus-sdr/selrecord.hpp
+ create mode 100644 test/dbus-sdr/selrecord_unittest.cpp
+
+diff --git a/dbus-sdr/meson.build b/dbus-sdr/meson.build
+index 31f7d2c..7e99039 100644
+--- a/dbus-sdr/meson.build
++++ b/dbus-sdr/meson.build
+@@ -8,6 +8,15 @@ sensorutils_lib = static_library(
+ 
+ sensorutils_dep = declare_dependency(link_with: sensorutils_lib)
+ 
++selrecord_lib = static_library(
++    'selrecord',
++    'selrecord.cpp',
++    include_directories: root_inc,
++    implicit_include_directories: false,
++)
++
++selrecord_dep = declare_dependency(link_with: selrecord_lib)
++
+ hybrid_src = []
+ 
+ if get_option('hybrid-sensors').allowed()
+@@ -32,6 +41,7 @@ dbus_sdr_pre = declare_dependency(
+         phosphor_logging_dep,
+         ipmid_dep,
+         sensorutils_dep,
++        selrecord_dep,
+     ],
+ )
+ 
+diff --git a/dbus-sdr/selrecord.cpp b/dbus-sdr/selrecord.cpp
+new file mode 100644
+index 0000000..96fba56
+--- /dev/null
++++ b/dbus-sdr/selrecord.cpp
+@@ -0,0 +1,177 @@
++#include "dbus-sdr/selrecord.hpp"
++
++#include <algorithm>
++#include <charconv>
++#include <vector>
++
++namespace ipmi::sel_record
++{
++
++// SEL record layout, IPMI specification section 32
++static constexpr size_t timestampOffset = 3;
++static constexpr size_t generatorIdOffset = 7;
++static constexpr size_t evmRevOffset = 9;
++static constexpr size_t sensorTypeOffset = 10;
++static constexpr size_t sensorNumberOffset = 11;
++static constexpr size_t eventTypeOffset = 12;
++static constexpr size_t eventDataOffset = 13;
++static constexpr size_t eventDataSize = 3;
++
++// OEM records with time stamp: manufacturer ID and OEM data
++static constexpr uint8_t oemTimestampedFirst = 0xC0;
++static constexpr uint8_t oemTimestampedLast = 0xDF;
++static constexpr size_t oemTimestampedOffset = 7;
++static constexpr size_t oemTimestampedSize = 9;
++
++// OEM records without time stamp
++static constexpr uint8_t oemNonTimestampedFirst = 0xE0;
++static constexpr size_t oemNonTimestampedOffset = 3;
++static constexpr size_t oemNonTimestampedSize = 13;
++
++// Event messages of IPMI 1.5 and 2.0
++static constexpr uint8_t evmRev = 0x04;
++static constexpr uint8_t eventDirDeassert = 0x80;
++static constexpr uint16_t invalidSensorNumber = 0xFFFF;
++
++static std::optional<uint64_t> toNumber(const AdditionalData& data,
++                                        const std::string& key)
++{
++    auto it = data.find(key);
++    if (it == data.end())
++    {
++        return std::nullopt;
++    }
++    const std::string& str = it->second;
++    uint64_t value = 0;
++    auto [ptr,
++          ec] = std::from_chars(str.data(), str.data() + str.size(), value);
++    if (ec != std::errc() || ptr != str.data() + str.size())
++    {
++        return std::nullopt;
++    }
++    return value;
++}
++
++static std::vector<uint8_t> fromHex(const std::string& hex)
++{
++    std::vector<uint8_t> bytes;
++    for (size_t i = 0; i + 1 < hex.size(); i += 2)
++    {
++        uint8_t byte = 0;
++        auto [ptr, ec] =
++            std::from_chars(hex.data() + i, hex.data() + i + 2, byte, 16);
++        if (ec != std::errc() || ptr != hex.data() + i + 2)
++        {
++            break;
++        }
++        bytes.push_back(byte);
++    }
++    return bytes;
++}
++
++static bool isOemTimestamped(uint8_t recordType)
++{
++    return recordType >= oemTimestampedFirst &&
++           recordType <= oemTimestampedLast;
++}
++
++static bool isOemNonTimestamped(uint8_t recordType)
++{
++    return recordType >= oemNonTimestampedFirst;
++}
++
++std::optional<Record> recordFromAdditionalData(
++    uint16_t recordId, uint32_t timestamp, const AdditionalData& data,
++    const SensorResolver& resolveSensor)
++{
++    auto recordType = toNumber(data, "RECORD_TYPE");
++    if (!recordType || *recordType > 0xFF)
++    {
++        return std::nullopt;
++    }
++    std::vector<uint8_t> payload;
++    if (auto it = data.find("SENSOR_DATA"); it != data.end())
++    {
++        payload = fromHex(it->second);
++    }
++
++    Record record{};
++    record[0] = recordId & 0xFF;
++    record[1] = recordId >> 8;
++    record[2] = static_cast<uint8_t>(*recordType);
++    auto putTimestamp = [&record, timestamp]() {
++        for (size_t i = 0; i < 4; i++)
++        {
++            record[timestampOffset + i] = (timestamp >> (8 * i)) & 0xFF;
++        }
++    };
++
++    if (record[2] == systemRecordType)
++    {
++        putTimestamp();
++        uint16_t generatorId = toNumber(data, "GENERATOR_ID").value_or(0);
++        uint8_t sensorType = 0;
++        uint8_t sensorNumber = 0xFF;
++        uint8_t eventType = 0;
++        if (auto type = toNumber(data, "SENSOR_TYPE"))
++        {
++            // Added with AddExtended, for example over IPMI
++            sensorType = *type;
++            sensorNumber = toNumber(data, "SENSOR_NUMBER").value_or(0xFF);
++            eventType = toNumber(data, "EVENT_TYPE").value_or(0) & 0x7F;
++        }
++        else if (auto it = data.find("SENSOR_PATH");
++                 it != data.end() && !it->second.empty() && resolveSensor)
++        {
++            // Logged by phosphor-sel-logger for a BMC sensor
++            SensorInfo sensor = resolveSensor(it->second);
++            sensorType = sensor.sensorType;
++            eventType = sensor.eventType & 0x7F;
++            if (sensor.sensorNumber != invalidSensorNumber)
++            {
++                sensorNumber = sensor.sensorNumber & 0xFF;
++                if ((generatorId & 0x0001) == 0)
++                {
++                    // IPMB slave address: add the LUN of the sensor
++                    generatorId |= sensor.sensorNumber & 0x0300;
++                }
++            }
++        }
++        bool assert = toNumber(data, "EVENT_DIR").value_or(1) != 0;
++
++        record[generatorIdOffset] = generatorId & 0xFF;
++        record[generatorIdOffset + 1] = generatorId >> 8;
++        record[evmRevOffset] = evmRev;
++        record[sensorTypeOffset] = sensorType;
++        record[sensorNumberOffset] = sensorNumber;
++        record[eventTypeOffset] = (assert ? 0 : eventDirDeassert) | eventType;
++        // Event data bytes that were not given are unspecified (FFh).
++        for (size_t i = 0; i < eventDataSize; i++)
++        {
++            record[eventDataOffset + i] =
++                i < payload.size() ? payload[i] : 0xFF;
++        }
++        return record;
++    }
++
++    if (isOemTimestamped(record[2]))
++    {
++        putTimestamp();
++        std::copy_n(payload.begin(),
++                    std::min(payload.size(), oemTimestampedSize),
++                    record.begin() + oemTimestampedOffset);
++        return record;
++    }
++
++    if (isOemNonTimestamped(record[2]))
++    {
++        std::copy_n(payload.begin(),
++                    std::min(payload.size(), oemNonTimestampedSize),
++                    record.begin() + oemNonTimestampedOffset);
++        return record;
++    }
++
++    return std::nullopt;
++}
++
++} // namespace ipmi::sel_record
+diff --git a/dbus-sdr/storagecommands.cpp b/dbus-sdr/storagecommands.cpp
+index 408a8cc..d0e5de5 100644
+--- a/dbus-sdr/storagecommands.cpp
++++ b/dbus-sdr/storagecommands.cpp
+@@ -17,6 +17,7 @@
+ #include "dbus-sdr/storagecommands.hpp"
+ 
+ #include "dbus-sdr/sdrutils.hpp"
++#include "dbus-sdr/selrecord.hpp"
+ #include "selutility.hpp"
+ 
+ #include <boost/algorithm/string.hpp>
+@@ -31,10 +32,12 @@
+ #include <sdbusplus/timer.hpp>
+ #include <xyz/openbmc_project/ObjectMapper/common.hpp>
+ 
++#include <charconv>
+ #include <filesystem>
+ #include <fstream>
+ #include <functional>
+ #include <optional>
++#include <set>
+ #include <stdexcept>
+ #include <string_view>
+ 
+@@ -1252,6 +1255,285 @@ ipmi::RspType<uint8_t> ipmiStorageClearSEL(
+     return ipmi::responseSuccess(ipmi::sel::eraseComplete);
+ }
+ 
++#ifdef FEATURE_SEL_PHOSPHOR_LOGGING
++// phosphor-sel-logger with send-to-logger keeps the SEL in phosphor-logging
++// entries, with the SEL record fields in AdditionalData. The record ID of an
++// entry is its Id.
++namespace sel_logging
++{
++static constexpr const char* loggingService = "xyz.openbmc_project.Logging";
++static constexpr const char* loggingPath = "/xyz/openbmc_project/logging";
++static constexpr const char* entryInterface =
++    "xyz.openbmc_project.Logging.Entry";
++static constexpr const char* propertiesInterface =
++    "org.freedesktop.DBus.Properties";
++
++using sel_record::AdditionalData;
++using sel_record::Record;
++using sel_record::recordSize;
++
++struct Entry
++{
++    std::string path;
++    uint32_t timestamp;
++    Record record;
++};
++
++// Logging entry path to its SEL record ID, std::nullopt for entries that
++// are not SEL records.
++static std::map<std::string, std::optional<uint16_t>> knownEntries;
++static std::map<uint16_t, Entry> entries;
++static bool cacheValid = false;
++static uint32_t cacheGeneration = 0;
++static std::vector<sdbusplus::match> loggingMatches;
++
++static void invalidateCache()
++{
++    cacheValid = false;
++    cacheGeneration++;
++}
++
++static void startLoggingMatches()
++{
++    if (!loggingMatches.empty())
++    {
++        return;
++    }
++    auto bus = getSdBus();
++    for (const char* member : {"InterfacesAdded", "InterfacesRemoved"})
++    {
++        loggingMatches.emplace_back(
++            *bus,
++            std::string("type='signal',member='") + member +
++                "',arg0path='/xyz/openbmc_project/logging/'",
++            [](sdbusplus::message_t&) { invalidateCache(); });
++    }
++}
++
++static std::optional<uint16_t> recordIdFromPath(const std::string& path)
++{
++    std::string id = sdbusplus::object_path(path).filename();
++    uint32_t value = 0;
++    auto [ptr, ec] = std::from_chars(id.data(), id.data() + id.size(), value);
++    if (ec != std::errc() || ptr != id.data() + id.size() || value == 0 ||
++        value >= ipmi::sel::lastEntry)
++    {
++        return std::nullopt;
++    }
++    return static_cast<uint16_t>(value);
++}
++
++// Load the SEL record of a logging entry. Returns std::nullopt if the entry
++// is not a SEL record, sets ec if it cannot be read.
++static std::optional<Entry> loadEntry(
++    ipmi::Context::ptr ctx, const std::string& path, uint16_t recordId,
++    boost::system::error_code& ec)
++{
++    auto data = ipmi::callDbusMethod<std::variant<AdditionalData>>(
++        ctx, ec, loggingService, path, propertiesInterface, "Get",
++        entryInterface, "AdditionalData");
++    if (ec)
++    {
++        return std::nullopt;
++    }
++    auto timestampMs = ipmi::callDbusMethod<std::variant<uint64_t>>(
++        ctx, ec, loggingService, path, propertiesInterface, "Get",
++        entryInterface, "Timestamp");
++    if (ec)
++    {
++        return std::nullopt;
++    }
++    uint32_t timestamp =
++        static_cast<uint32_t>(std::get<uint64_t>(timestampMs) / 1000);
++
++    auto resolveSensor = [](const std::string& sensorPath) {
++        return sel_record::SensorInfo{getSensorTypeFromPath(sensorPath),
++                                      getSensorNumberFromPath(sensorPath),
++                                      getSensorEventTypeFromPath(sensorPath)};
++    };
++    auto record = sel_record::recordFromAdditionalData(
++        recordId, timestamp, std::get<AdditionalData>(data), resolveSensor);
++    if (!record)
++    {
++        return std::nullopt;
++    }
++    return Entry{path, timestamp, *record};
++}
++
++static ipmi::Cc refreshCache(ipmi::Context::ptr ctx)
++{
++    if (cacheValid)
++    {
++        return ipmi::ccSuccess;
++    }
++    uint32_t generation = cacheGeneration;
++
++    boost::system::error_code ec;
++    auto paths = ipmi::callDbusMethod<std::vector<std::string>>(
++        ctx, ec, ObjectMapper::default_service, ObjectMapper::instance_path,
++        ObjectMapper::interface, ObjectMapper::method_names::get_sub_tree_paths,
++        loggingPath, int32_t(0), std::vector<std::string>{entryInterface});
++    if (ec)
++    {
++        // The mapper fails the call when there are no logging entries.
++        paths.clear();
++    }
++
++    bool complete = true;
++    std::set<std::string> present(paths.begin(), paths.end());
++    for (auto it = knownEntries.begin(); it != knownEntries.end();)
++    {
++        if (!present.contains(it->first))
++        {
++            if (it->second)
++            {
++                entries.erase(*it->second);
++            }
++            it = knownEntries.erase(it);
++        }
++        else
++        {
++            ++it;
++        }
++    }
++
++    for (const auto& path : paths)
++    {
++        if (knownEntries.contains(path))
++        {
++            continue;
++        }
++        auto recordId = recordIdFromPath(path);
++        if (!recordId)
++        {
++            knownEntries.emplace(path, std::nullopt);
++            continue;
++        }
++        boost::system::error_code loadError;
++        auto entry = loadEntry(ctx, path, *recordId, loadError);
++        if (loadError)
++        {
++            // Try again with the next command.
++            lg2::error("Failed to read logging entry {PATH}: {ERROR}", "PATH",
++                       path, "ERROR", loadError.message());
++            complete = false;
++            continue;
++        }
++        if (!entry)
++        {
++            knownEntries.emplace(path, std::nullopt);
++            continue;
++        }
++        knownEntries.emplace(path, *recordId);
++        entries.insert_or_assign(*recordId, std::move(*entry));
++    }
++
++    // Do not trust the cache if the log changed while it was being read.
++    if (!ec && complete && generation == cacheGeneration)
++    {
++        cacheValid = true;
++    }
++    return ipmi::ccSuccess;
++}
++
++static std::map<uint16_t, Entry>::const_iterator findEntry(uint16_t recordId)
++{
++    if (entries.empty())
++    {
++        return entries.end();
++    }
++    if (recordId == ipmi::sel::firstEntry)
++    {
++        return entries.begin();
++    }
++    if (recordId == ipmi::sel::lastEntry)
++    {
++        return std::prev(entries.end());
++    }
++    return entries.find(recordId);
++}
++
++} // namespace sel_logging
++
++ipmi::RspType<uint8_t,  // SEL version
++              uint16_t, // SEL entry count
++              uint16_t, // free space
++              uint32_t, // last add timestamp
++              uint32_t, // last erase timestamp
++              uint8_t>  // operation support
++    ipmiStorageGetSELInfoLogging(ipmi::Context::ptr ctx)
++{
++    using namespace sel_logging;
++    if (auto cc = refreshCache(ctx); cc != ipmi::ccSuccess)
++    {
++        return ipmi::response(cc);
++    }
++
++    uint32_t addTimestamp = ipmi::sel::invalidTimeStamp;
++    for (const auto& [id, entry] : entries)
++    {
++        if (addTimestamp == ipmi::sel::invalidTimeStamp ||
++            entry.timestamp > addTimestamp)
++        {
++            addTimestamp = entry.timestamp;
++        }
++    }
++    uint32_t eraseTimestamp = dynamic_sensors::ipmi::sel::erase_time::get();
++    constexpr uint8_t operationSupport =
++        dynamic_sensors::ipmi::sel::selOperationSupport;
++    constexpr uint16_t freeSpace = 0xFFFF;
++
++    return ipmi::responseSuccess(
++        ipmi::sel::selVersion,
++        static_cast<uint16_t>(std::min<size_t>(entries.size(), 0xFFFE)),
++        freeSpace, addTimestamp, eraseTimestamp, operationSupport);
++}
++
++ipmi::RspType<uint16_t,            // Next Record ID
++              std::vector<uint8_t> // Record data
++              >
++    ipmiStorageGetSELEntryLogging(ipmi::Context::ptr ctx,
++                                  uint16_t reservationID, uint16_t targetID,
++                                  uint8_t offset, uint8_t size)
++{
++    using namespace sel_logging;
++    if (reservationID != 0 || offset != 0)
++    {
++        if (!checkSELReservation(reservationID))
++        {
++            return ipmi::responseInvalidReservationId();
++        }
++    }
++    if (offset >= recordSize)
++    {
++        return ipmi::responseParmOutOfRange();
++    }
++    if (auto cc = refreshCache(ctx); cc != ipmi::ccSuccess)
++    {
++        return ipmi::response(cc);
++    }
++
++    auto it = findEntry(targetID);
++    if (it == entries.end())
++    {
++        return ipmi::responseSensorInvalid();
++    }
++    const Record& record = it->second.record;
++    auto next = std::next(it);
++    uint16_t nextRecordID =
++        next == entries.end() ? ipmi::sel::lastEntry : next->first;
++
++    size_t count = size == ipmi::sel::entireRecord
++                       ? recordSize
++                       : std::min<size_t>(size, recordSize - offset);
++    count = std::min<size_t>(count, recordSize - offset);
++    std::vector<uint8_t> data(record.begin() + offset,
++                              record.begin() + offset + count);
++    return ipmi::responseSuccess(nextRecordID, data);
++}
++
++#endif // FEATURE_SEL_PHOSPHOR_LOGGING
++
+ std::vector<uint8_t> getType8SDRs(
+     ipmi::sensor::EntityInfoMap::const_iterator& entity, uint16_t recordId)
+ {
+@@ -1331,6 +1613,19 @@ void registerStorageFunctions()
+                           ipmi::storage::cmdWriteFruData,
+                           ipmi::Privilege::Operator, ipmiStorageWriteFruData);
+ 
++#ifdef FEATURE_SEL_PHOSPHOR_LOGGING
++    sel_logging::startLoggingMatches();
++
++    // <Get SEL Info>
++    ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnStorage,
++                          ipmi::storage::cmdGetSelInfo, ipmi::Privilege::User,
++                          ipmiStorageGetSELInfoLogging);
++
++    // <Get SEL Entry>
++    ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnStorage,
++                          ipmi::storage::cmdGetSelEntry, ipmi::Privilege::User,
++                          ipmiStorageGetSELEntryLogging);
++#else
+     // <Get SEL Info>
+     ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnStorage,
+                           ipmi::storage::cmdGetSelInfo, ipmi::Privilege::User,
+@@ -1340,6 +1635,7 @@ void registerStorageFunctions()
+     ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnStorage,
+                           ipmi::storage::cmdGetSelEntry, ipmi::Privilege::User,
+                           ipmiStorageGetSELEntry);
++#endif
+ 
+     // <Add SEL Entry>
+     ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnStorage,
+diff --git a/include/dbus-sdr/selrecord.hpp b/include/dbus-sdr/selrecord.hpp
+new file mode 100644
+index 0000000..529bae7
+--- /dev/null
++++ b/include/dbus-sdr/selrecord.hpp
+@@ -0,0 +1,54 @@
++#pragma once
++
++#include <array>
++#include <cstdint>
++#include <functional>
++#include <map>
++#include <optional>
++#include <string>
++
++/*
++ * Conversion of the phosphor-logging entries that hold SEL records into
++ * 16-byte SEL records.
++ *
++ * phosphor-sel-logger (send-to-logger) stores RECORD_TYPE, GENERATOR_ID,
++ * EVENT_DIR and SENSOR_DATA, and for system records the SENSOR_PATH of the
++ * BMC sensor. Records added with AddExtended also store SENSOR_TYPE,
++ * SENSOR_NUMBER and EVENT_TYPE. All numbers are decimal, the event data is
++ * a hex string.
++ */
++namespace ipmi::sel_record
++{
++
++constexpr size_t recordSize = 16;
++constexpr uint8_t systemRecordType = 0x02;
++
++using Record = std::array<uint8_t, recordSize>;
++using AdditionalData = std::map<std::string, std::string>;
++
++/** @brief IPMI view of a BMC sensor that logged a SEL event */
++struct SensorInfo
++{
++    uint8_t sensorType;
++    // Sensor number with the LUN in bits 9:8, 0xFFFF if unknown
++    uint16_t sensorNumber;
++    uint8_t eventType;
++};
++
++/** @brief Look up the IPMI view of a sensor from its D-Bus path */
++using SensorResolver = std::function<SensorInfo(const std::string& path)>;
++
++/** @brief Build the SEL record of a phosphor-logging entry
++ *
++ *  @param[in] recordId - SEL record ID of the entry
++ *  @param[in] timestamp - time stamp of the entry, seconds since the epoch
++ *  @param[in] data - AdditionalData of the entry
++ *  @param[in] resolveSensor - resolves SENSOR_PATH of system records that
++ *                             do not carry SENSOR_TYPE
++ *  @return the record, std::nullopt if the entry is not a SEL record
++ */
++std::optional<Record> recordFromAdditionalData(
++    uint16_t recordId, uint32_t timestamp, const AdditionalData& data,
++    const SensorResolver& resolveSensor);
++
++} // namespace ipmi::sel_record
+diff --git a/meson.build b/meson.build
+index 875414b..87b1bf1 100644
+--- a/meson.build
++++ b/meson.build
+@@ -103,6 +103,7 @@ feature_map = {
+     'hybrid-sensors': '-DFEATURE_HYBRID_SENSORS',
+     'sensors-cache': '-DFEATURE_SENSORS_CACHE',
+     'dynamic-storages-only': '-DFEATURE_DYNAMIC_STORAGES_ONLY',
++    'sel-phosphor-logging': '-DFEATURE_SEL_PHOSPHOR_LOGGING',
+     'arm-sbmr': '-DARM_SBMR_SUPPORT',
+ }
+ 
+@@ -267,7 +268,11 @@ storage_cmds_src = []
+ if get_option('dynamic-sensors').disabled() and not get_option(
+     'dynamic-storages-only',
+ ).disabled()
+-    storage_cmds_src = ['dbus-sdr/storagecommands.cpp', 'dbus-sdr/sdrutils.cpp']
++    storage_cmds_src = [
++        'dbus-sdr/storagecommands.cpp',
++        'dbus-sdr/sdrutils.cpp',
++        'dbus-sdr/selrecord.cpp',
++    ]
+ endif
+ 
+ openpower_cmds_src = []
+diff --git a/meson.options b/meson.options
+index 4706c64..0089304 100644
+--- a/meson.options
++++ b/meson.options
+@@ -235,6 +235,15 @@ option(
+     description: 'Request to compile storage commands in the libipmi20 library',
+ )
+ 
++# Read the dbus-sdr SEL from phosphor-logging entries. Use this when
++# phosphor-sel-logger is built with send-to-logger.
++option(
++    'sel-phosphor-logging',
++    type: 'feature',
++    value: 'disabled',
++    description: 'Read the dbus-sdr SEL from phosphor-logging entries',
++)
++
+ # open-power specific functionality.
+ option(
+     'open-power',
+diff --git a/test/dbus-sdr/selrecord_unittest.cpp b/test/dbus-sdr/selrecord_unittest.cpp
+new file mode 100644
+index 0000000..0689462
+--- /dev/null
++++ b/test/dbus-sdr/selrecord_unittest.cpp
+@@ -0,0 +1,117 @@
++#include "dbus-sdr/selrecord.hpp"
++
++#include <gmock/gmock.h>
++#include <gtest/gtest.h>
++
++using namespace ipmi::sel_record;
++using ::testing::ElementsAre;
++
++static SensorInfo noSensor(const std::string&)
++{
++    ADD_FAILURE() << "unexpected sensor lookup";
++    return {0, 0xFFFF, 0};
++}
++
++TEST(SelRecord, ExtendedSystemRecord)
++{
++    // As phosphor-sel-logger stores an AddExtended record, for example a
++    // Platform Event from the host
++    AdditionalData data{
++        {"RECORD_TYPE", "2"},      {"GENERATOR_ID", "65"},
++        {"EVENT_DIR", "0"},        {"SENSOR_PATH", ""},
++        {"SENSOR_DATA", "A1CAFE"}, {"SENSOR_TYPE", "32"},
++        {"SENSOR_NUMBER", "66"},   {"EVENT_TYPE", "111"},
++    };
++    auto record = recordFromAdditionalData(0x0123, 0x6A000001, data, noSensor);
++    ASSERT_TRUE(record);
++    EXPECT_THAT(*record,
++                ElementsAre(0x23, 0x01, 0x02, 0x01, 0x00, 0x00, 0x6A, 0x41,
++                            0x00, 0x04, 0x20, 0x42, 0xEF, 0xA1, 0xCA, 0xFE));
++}
++
++TEST(SelRecord, SelLoggerThresholdEvent)
++{
++    // As phosphor-sel-logger logs a threshold crossing of a BMC sensor: no
++    // SENSOR_TYPE, the sensor is identified by its path.
++    AdditionalData data{
++        {"RECORD_TYPE", "2"},
++        {"GENERATOR_ID", "32"},
++        {"EVENT_DIR", "1"},
++        {"SENSOR_PATH", "/xyz/openbmc_project/sensors/temperature/T"},
++        {"SENSOR_DATA", "07FF4B"},
++    };
++    auto resolve = [](const std::string& path) {
++        EXPECT_EQ(path, "/xyz/openbmc_project/sensors/temperature/T");
++        return SensorInfo{0x01, 0x105, 0x01};
++    };
++    auto record = recordFromAdditionalData(2, 0x10, data, resolve);
++    ASSERT_TRUE(record);
++    // The LUN of the sensor goes into the generator ID of the BMC.
++    EXPECT_THAT(*record,
++                ElementsAre(0x02, 0x00, 0x02, 0x10, 0x00, 0x00, 0x00, 0x20,
++                            0x01, 0x04, 0x01, 0x05, 0x01, 0x07, 0xFF, 0x4B));
++}
++
++TEST(SelRecord, UnknownSensorAndMissingEventData)
++{
++    AdditionalData data{
++        {"RECORD_TYPE", "2"},
++        {"GENERATOR_ID", "32"},
++        {"EVENT_DIR", "0"},
++        {"SENSOR_PATH", "/xyz/openbmc_project/sensors/temperature/gone"},
++        {"SENSOR_DATA", "01"},
++    };
++    auto resolve = [](const std::string&) {
++        return SensorInfo{0x01, 0xFFFF, 0x01};
++    };
++    auto record = recordFromAdditionalData(3, 0, data, resolve);
++    ASSERT_TRUE(record);
++    EXPECT_EQ((*record)[7], 0x20);
++    EXPECT_EQ((*record)[8], 0x00);
++    EXPECT_EQ((*record)[11], 0xFF);
++    EXPECT_EQ((*record)[12], 0x81);
++    EXPECT_THAT(std::vector<uint8_t>(record->begin() + 13, record->end()),
++                ElementsAre(0x01, 0xFF, 0xFF));
++}
++
++TEST(SelRecord, OemTimestampedRecord)
++{
++    // As phosphor-sel-logger stores an IpmiSelAddOem record
++    AdditionalData data{
++        {"RECORD_TYPE", "193"},
++        {"GENERATOR_ID", "0"},
++        {"EVENT_DIR", "0"},
++        {"SENSOR_PATH", ""},
++        {"SENSOR_DATA", "570100101112131415"},
++    };
++    auto record = recordFromAdditionalData(7, 0x01020304, data, noSensor);
++    ASSERT_TRUE(record);
++    EXPECT_THAT(*record,
++                ElementsAre(0x07, 0x00, 0xC1, 0x04, 0x03, 0x02, 0x01, 0x57,
++                            0x01, 0x00, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15));
++}
++
++TEST(SelRecord, OemNonTimestampedRecord)
++{
++    AdditionalData data{
++        {"RECORD_TYPE", "240"},
++        {"SENSOR_DATA", "50616E69632120202020202000"},
++    };
++    auto record = recordFromAdditionalData(8, 0x01020304, data, noSensor);
++    ASSERT_TRUE(record);
++    EXPECT_THAT(*record,
++                ElementsAre(0x08, 0x00, 0xF0, 0x50, 0x61, 0x6E, 0x69, 0x63,
++                            0x21, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x00));
++}
++
++TEST(SelRecord, EntriesThatAreNoSelRecords)
++{
++    EXPECT_FALSE(recordFromAdditionalData(1, 0, {}, noSensor));
++    EXPECT_FALSE(
++        recordFromAdditionalData(1, 0, {{"RECORD_TYPE", "x"}}, noSensor));
++    EXPECT_FALSE(
++        recordFromAdditionalData(1, 0, {{"RECORD_TYPE", "256"}}, noSensor));
++    // Reserved record type
++    EXPECT_FALSE(
++        recordFromAdditionalData(1, 0, {{"RECORD_TYPE", "3"}}, noSensor));
++}
+diff --git a/test/meson.build b/test/meson.build
+index 949a121..ef4ed10 100644
+--- a/test/meson.build
++++ b/test/meson.build
+@@ -101,3 +101,16 @@ test(
+         dependencies: [sensorutils_dep, gtest, gmock],
+     ),
+ )
++
++# Build/add selrecord_unittest to test suite
++test(
++    'dbus-sdr/selrecord',
++    executable(
++        'dbus-sdr_selrecord',
++        'dbus-sdr/selrecord_unittest.cpp',
++        include_directories: root_inc,
++        build_by_default: false,
++        implicit_include_directories: false,
++        dependencies: [selrecord_dep, gtest, gmock],
++    ),
++)
+-- 
+2.56.0
+
