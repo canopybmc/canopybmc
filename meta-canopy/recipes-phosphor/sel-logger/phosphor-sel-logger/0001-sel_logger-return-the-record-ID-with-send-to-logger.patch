@@ -1,0 +1,163 @@
+From 158cd8eeac9d47761afcabc57287fee08607388a Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:32:10 +0100
+Subject: [PATCH] sel_logger: return the record ID with send-to-logger
+
+IpmiSelAdd and IpmiSelAddOem return the record ID of the new SEL entry
+(xyz.openbmc_project.Logging.IPMI). With send-to-logger they return 0,
+so a caller such as the IPMI Add SEL Entry command cannot report the
+record it added.
+
+Logging.Create returns the object path of the new entry. Return its Id
+as record ID, the same ID a SEL reader that maps logging entries to SEL
+records uses. Ids that do not fit a record ID give FFFFh, like a full
+SEL in the file-based mode. A failed OEM record also returns FFFFh
+instead of 0.
+
+Tested: Built with send-to-logger enabled and disabled. Not tested on
+hardware yet; to be verified with busctl call
+xyz.openbmc_project.Logging.IPMI /xyz/openbmc_project/Logging/IPMI
+xyz.openbmc_project.Logging.IPMI IpmiSelAddOem sayy "test" 3 1 2 3 0xe0
+returning the Id of the new /xyz/openbmc_project/logging/entry.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ include/sel_logger.hpp | 55 ++++++++++++++++++++++++++++++++----------
+ src/sel_logger.cpp     | 21 ++++++----------
+ 2 files changed, 49 insertions(+), 27 deletions(-)
+
+diff --git a/include/sel_logger.hpp b/include/sel_logger.hpp
+index 200087e..6df7494 100644
+--- a/include/sel_logger.hpp
++++ b/include/sel_logger.hpp
+@@ -22,7 +22,9 @@
+ #include <xyz/openbmc_project/Logging/Entry/server.hpp>
+ #endif
+ 
++#include <charconv>
+ #include <filesystem>
++#include <map>
+ #include <string>
+ 
+ static constexpr const char* ipmiSelObject = "xyz.openbmc_project.Logging.IPMI";
+@@ -65,6 +67,40 @@ enum class eventReading : uint8_t
+ 
+ void toHexStr(const std::vector<uint8_t>& data, std::string& hexStr);
+ 
++#ifdef SEL_LOGGER_SEND_TO_LOGGING_SERVICE
++// The SEL record ID of a logging entry is its Id, the last element of its
++// object path.
++inline uint16_t recordIdFromEntryPath(const sdbusplus::object_path& path)
++{
++    std::string id = path.filename();
++    uint32_t value = 0;
++    auto [ptr, ec] = std::from_chars(id.data(), id.data() + id.size(), value);
++    if (ec != std::errc() || ptr != id.data() + id.size() || value == 0 ||
++        value >= selInvalidRecID)
++    {
++        return selInvalidRecID;
++    }
++    return static_cast<uint16_t>(value);
++}
++
++// Create a logging entry and return its SEL record ID
++inline uint16_t addToLog(
++    std::shared_ptr<sdbusplus::asio::connection> conn,
++    const std::string& message, LoggingEntry::Level severity,
++    const std::map<std::string, std::string>& additionalData)
++{
++    sdbusplus::message_t addToLog = conn->new_method_call(
++        "xyz.openbmc_project.Logging", "/xyz/openbmc_project/logging",
++        "xyz.openbmc_project.Logging.Create", "Create");
++    addToLog.append(message, LoggingEntry::convertLevelToString(severity),
++                    additionalData);
++    sdbusplus::message_t reply = conn->call(addToLog);
++    sdbusplus::object_path entry;
++    reply.read(entry);
++    return recordIdFromEntryPath(entry);
++}
++#endif
++
+ template <typename... T>
+ uint16_t selAddSystemRecord(
+     [[maybe_unused]] std::shared_ptr<sdbusplus::asio::connection> conn,
+@@ -103,25 +139,18 @@ uint16_t selAddSystemRecord(
+         severity = LoggingEntry::Level::Informational;
+     }
+ 
+-    sdbusplus::message_t AddToLog = conn->new_method_call(
+-        "xyz.openbmc_project.Logging", "/xyz/openbmc_project/logging",
+-        "xyz.openbmc_project.Logging.Create", "Create");
+-
+     std::string journalMsg(
+         message + " from " + path + ": " +
+         " RecordType=" + std::to_string(selSystemType) +
+         ", GeneratorID=" + std::to_string(genId) +
+         ", EventDir=" + std::to_string(assert) + ", EventData=" + selDataStr);
+ 
+-    AddToLog.append(journalMsg, LoggingEntry::convertLevelToString(severity),
+-                    std::map<std::string, std::string>(
+-                        {{"SENSOR_PATH", path},
+-                         {"GENERATOR_ID", std::to_string(genId)},
+-                         {"RECORD_TYPE", std::to_string(selSystemType)},
+-                         {"EVENT_DIR", std::to_string(assert)},
+-                         {"SENSOR_DATA", selDataStr}}));
+-    conn->call(AddToLog);
+-    return 0;
++    return addToLog(conn, journalMsg, severity,
++                    {{"SENSOR_PATH", path},
++                     {"GENERATOR_ID", std::to_string(genId)},
++                     {"RECORD_TYPE", std::to_string(selSystemType)},
++                     {"EVENT_DIR", std::to_string(assert)},
++                     {"SENSOR_DATA", selDataStr}});
+ #else
+     unsigned int recordId = getNewRecordId();
+     if (recordId < selInvalidRecID)
+diff --git a/src/sel_logger.cpp b/src/sel_logger.cpp
+index 15522af..5cae983 100644
+--- a/src/sel_logger.cpp
++++ b/src/sel_logger.cpp
+@@ -353,10 +353,6 @@ static uint16_t selAddOemRecord(
+     toHexStr(selData, selDataStr);
+ 
+ #ifdef SEL_LOGGER_SEND_TO_LOGGING_SERVICE
+-    sdbusplus::message_t AddToLog = conn->new_method_call(
+-        "xyz.openbmc_project.Logging", "/xyz/openbmc_project/logging",
+-        "xyz.openbmc_project.Logging.Create", "Create");
+-
+     std::string journalMsg(
+         message + ": " + " RecordType=" + std::to_string(recordType) +
+         ", GeneratorID=" + std::to_string(0) +
+@@ -364,21 +360,18 @@ static uint16_t selAddOemRecord(
+ 
+     try
+     {
+-        AddToLog.append(
+-            journalMsg, "xyz.openbmc_project.Logging.Entry.Level.Informational",
+-            std::map<std::string, std::string>(
+-                {{"SENSOR_PATH", ""},
+-                 {"GENERATOR_ID", std::to_string(0)},
+-                 {"RECORD_TYPE", std::to_string(recordType)},
+-                 {"EVENT_DIR", std::to_string(0)},
+-                 {"SENSOR_DATA", selDataStr}}));
+-        conn->call(AddToLog);
++        return addToLog(conn, journalMsg, LoggingEntry::Level::Informational,
++                        {{"SENSOR_PATH", ""},
++                         {"GENERATOR_ID", std::to_string(0)},
++                         {"RECORD_TYPE", std::to_string(recordType)},
++                         {"EVENT_DIR", std::to_string(0)},
++                         {"SENSOR_DATA", selDataStr}});
+     }
+     catch (const std::exception& e)
+     {
+         std::cerr << "Failed adding this event: " << e.what() << "\n";
+     }
+-    return 0;
++    return selInvalidRecID;
+ #else
+     unsigned int recordId = getNewRecordId();
+     if (recordId < selInvalidRecID)
+-- 
+2.56.0
+
