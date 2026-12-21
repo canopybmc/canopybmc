@@ -3,6 +3,7 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 SRC_URI += " \
 	file://power-config-host0.json \
 	file://10-after-chif.conf \
+	file://0001-Add-a-minimum-power-off-time-before-power-on.patch \
 	"
 
 EXTRA_OEMESON:append = " \

@@ -1,0 +1,180 @@
+From fadec08daf748cb3ab0843333d7c3ce1a1d624ce Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Mon, 21 Dec 2026 18:00:39 +0100
+Subject: [PATCH] power-control: Add a minimum power-off time before power-on
+
+Some platforms ignore a power button press that comes too soon after
+the host powered off. On the HPE ProLiant DL320 Gen11, a press up to
+about 4 s after power OK de-asserts is dropped, and a press at 4.5 s is
+only acted upon 5.4 s after the power-off. A power-on request in that
+window moves to the "Wait for Power OK" state, the power OK watchdog
+expires and the host stays off.
+
+Add a PowerOffMinMs timing config. A power-on request that comes sooner
+after power OK de-asserted waits in the cycleOff state until the time
+has passed and then powers on as the system. A power cycle waits for the
+longer of PowerCycleMs and the remaining minimum off time.
+
+Since a power-on can now wait in cycleOff, a power-off request there
+cancels the pending power-on.
+
+Tested: On an HPE ProLiant DL320 Gen11 with PowerOffMinMs=6000, power-on
+        requests 3 to 10 s after a forced power-off were re-scheduled.
+
+Upstream-Status: Submitted [Gerrit, https://gerrit.openbmc.org/c/openbmc/x86-power-control/+/98715]
+Change-Id: Ida002b945fc386857ff21f58be278a5d0b4d0b39
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ config/power-config-host0.json |  1 +
+ src/power_control.cpp          | 54 ++++++++++++++++++++++++++++++----
+ 2 files changed, 49 insertions(+), 6 deletions(-)
+
+diff --git a/config/power-config-host0.json b/config/power-config-host0.json
+index 0f2150b..04327d3 100644
+--- a/config/power-config-host0.json
++++ b/config/power-config-host0.json
+@@ -91,6 +91,7 @@
+         "GracefulPowerOffS": 300,
+         "WarmResetCheckMs": 500,
+         "PowerOffSaveMs": 7000,
++        "PowerOffMinMs": 0,
+         "DbusGetPropertyRetry": 1000
+     },
+     "event_configs": {
+diff --git a/src/power_control.cpp b/src/power_control.cpp
+index 02b9ebd..b310632 100644
+--- a/src/power_control.cpp
++++ b/src/power_control.cpp
+@@ -32,6 +32,7 @@
+ #include <sdbusplus/asio/object_server.hpp>
+ #include <sdbusplus/asio/property.hpp>
+ 
++#include <algorithm>
+ #include <chrono>
+ #include <filesystem>
+ #include <fstream>
+@@ -123,6 +124,7 @@ boost::container::flat_map<std::string, int> TimerMap = {
+     {"GracefulPowerOffS", (5 * 60)},
+     {"WarmResetCheckMs", 500},
+     {"PowerOffSaveMs", 7000},
++    {"PowerOffMinMs", 0},
+     {"SlotPowerCycleMs", 200},
+     {"DbusGetPropertyRetry", 1000}};
+ 
+@@ -137,7 +139,8 @@ static bool sioEnabled = true;
+ // Timers
+ // Time holding GPIOs asserted
+ static boost::asio::steady_timer gpioAssertTimer(io);
+-// Time between off and on during a power cycle
++// Time between off and on during a power cycle, also used to hold back a
++// power-on until the host has been off for PowerOffMinMs
+ static boost::asio::steady_timer powerCycleTimer(io);
+ // Time OS gracefully powering off
+ static boost::asio::steady_timer gracefulPowerOffTimer(io);
+@@ -159,6 +162,9 @@ static boost::asio::steady_timer slotPowerCycleTimer(io);
+ static boost::container::flat_map<std::string, boost::asio::steady_timer>
+     dBusRetryTimers;
+ 
++// Time when power OK was last de-asserted
++static std::optional<std::chrono::steady_clock::time_point> powerOKDeAssertTime;
++
+ // GPIO Lines and Event Descriptors
+ static gpiod::line powerOKLine;
+ static boost::asio::posix::stream_descriptor powerOKEvent(io);
+@@ -1376,11 +1382,24 @@ static void gracefulPowerOffTimerStart()
+     });
+ }
+ 
+-static void powerCycleTimerStart()
++// Time left until the host has been off for PowerOffMinMs
++static std::chrono::milliseconds powerOffMinRemaining()
++{
++    if (!powerOKDeAssertTime)
++    {
++        return std::chrono::milliseconds(0);
++    }
++
++    auto minOff = std::chrono::milliseconds(TimerMap["PowerOffMinMs"]);
++    auto offFor = std::chrono::duration_cast<std::chrono::milliseconds>(
++        std::chrono::steady_clock::now() - *powerOKDeAssertTime);
++    return offFor < minOff ? minOff - offFor : std::chrono::milliseconds(0);
++}
++
++static void powerCycleTimerStart(std::chrono::milliseconds delay)
+ {
+     lg2::info("Power-cycle timer started");
+-    powerCycleTimer.expires_after(
+-        std::chrono::milliseconds(TimerMap["PowerCycleMs"]));
++    powerCycleTimer.expires_after(delay);
+     powerCycleTimer.async_wait([](const boost::system::error_code ec) {
+         if (ec)
+         {
+@@ -1782,10 +1801,21 @@ static void powerStateOff(const Event event)
+             setPowerState(PowerState::waitForPowerOK);
+             break;
+         case Event::powerOnRequest:
++        {
++            auto remaining = powerOffMinRemaining();
++            if (remaining.count() > 0)
++            {
++                lg2::info("Delaying power on by {DELAY_MS} ms", "DELAY_MS",
++                          remaining.count());
++                setPowerState(PowerState::cycleOff);
++                powerCycleTimerStart(remaining);
++                break;
++            }
+             powerOKWatchdogTimerStart();
+             setPowerState(PowerState::waitForPowerOK);
+             powerOn();
+             break;
++        }
+         default:
+             lg2::info("No action taken.");
+             break;
+@@ -1875,6 +1905,10 @@ static void powerStateCycleOff(const Event event)
+             setPowerState(PowerState::waitForPowerOK);
+             powerOn();
+             break;
++        case Event::powerOffRequest:
++            powerCycleTimer.cancel();
++            setPowerState(PowerState::off);
++            break;
+         default:
+             lg2::info("No action taken.");
+             break;
+@@ -1890,7 +1924,9 @@ static void powerStateTransitionToCycleOff(const Event event)
+             // Cancel any GPIO assertions held during the transition
+             gpioAssertTimer.cancel();
+             setPowerState(PowerState::cycleOff);
+-            powerCycleTimerStart();
++            powerCycleTimerStart(
++                std::max(std::chrono::milliseconds(TimerMap["PowerCycleMs"]),
++                         powerOffMinRemaining()));
+             break;
+         default:
+             lg2::info("No action taken.");
+@@ -1906,7 +1942,9 @@ static void powerStateGracefulTransitionToCycleOff(const Event event)
+         case Event::powerOKDeAssert:
+             gracefulPowerOffTimer.cancel();
+             setPowerState(PowerState::cycleOff);
+-            powerCycleTimerStart();
++            powerCycleTimerStart(
++                std::max(std::chrono::milliseconds(TimerMap["PowerCycleMs"]),
++                         powerOffMinRemaining()));
+             break;
+         case Event::gracefulPowerOffTimerExpired:
+             setPowerState(PowerState::on);
+@@ -1961,6 +1999,10 @@ static void powerOKHandler(bool state)
+     Event powerControlEvent = (state == powerOkConfig.polarity)
+                                   ? Event::powerOKAssert
+                                   : Event::powerOKDeAssert;
++    if (powerControlEvent == Event::powerOKDeAssert)
++    {
++        powerOKDeAssertTime = std::chrono::steady_clock::now();
++    }
+     sendPowerControlEvent(powerControlEvent);
+ }
+ 
+-- 
+2.56.0
+
