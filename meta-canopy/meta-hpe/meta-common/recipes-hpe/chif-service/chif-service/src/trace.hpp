@@ -21,8 +21,9 @@ std::string hexdump(std::span<const uint8_t> data, size_t maxBytes = 128);
 
 /** @brief Per-command packet statistics and an optional packet trace.
  *
- *  The trace logs every request and reply with a hexdump at debug level. It
- *  is off by default, since the host sends many packets.
+ *  The trace logs every request and reply with a hexdump at info level, so
+ *  it reaches the journal without a debug setup. It is off by default,
+ *  since the host sends many packets.
  */
 class PacketStats
 {

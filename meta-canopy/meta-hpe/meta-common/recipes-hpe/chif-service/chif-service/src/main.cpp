@@ -194,7 +194,7 @@ int main(int argc, char** argv)
     CLI::App app{"HPE CHIF service"};
     app.add_option("-d,--device", device, "CHIF device")->capture_default_str();
     app.add_flag("-v,--verbose", verbose,
-                 "Log every CHIF packet with a hexdump at debug level");
+                 "Log every CHIF packet with a hexdump");
     app.footer("SIGUSR1 toggles the packet trace, SIGUSR2 logs the packet "
                "counters.");
     CLI11_PARSE(app, argc, argv);
