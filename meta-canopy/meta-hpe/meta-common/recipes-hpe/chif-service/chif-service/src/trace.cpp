@@ -59,11 +59,11 @@ void PacketStats::received(const Header& hdr, std::span<const uint8_t> packet)
 
     if (traceEnabled)
     {
-        lg2::debug("Received a request for service {SVC} command {CMD}, "
-                   "sequence {SEQ}, {SIZE} bytes:\n{DATA}",
-                   "SVC", lg2::hex, hdr.serviceId, "CMD", lg2::hex, hdr.command,
-                   "SEQ", hdr.sequence, "SIZE", packet.size(), "DATA",
-                   hexdump(packet));
+        lg2::info("Received a request for service {SVC} command {CMD}, "
+                  "sequence {SEQ}, {SIZE} bytes:\n{DATA}",
+                  "SVC", lg2::hex, hdr.serviceId, "CMD", lg2::hex, hdr.command,
+                  "SEQ", hdr.sequence, "SIZE", packet.size(), "DATA",
+                  hexdump(packet));
     }
 }
 
@@ -73,11 +73,11 @@ void PacketStats::replied(const Header& req, std::span<const uint8_t> reply)
 
     if (traceEnabled)
     {
-        lg2::debug("Replied to service {SVC} command {CMD}, sequence {SEQ}, "
-                   "{SIZE} bytes:\n{DATA}",
-                   "SVC", lg2::hex, req.serviceId, "CMD", lg2::hex, req.command,
-                   "SEQ", req.sequence, "SIZE", reply.size(), "DATA",
-                   hexdump(reply));
+        lg2::info("Replied to service {SVC} command {CMD}, sequence {SEQ}, "
+                  "{SIZE} bytes:\n{DATA}",
+                  "SVC", lg2::hex, req.serviceId, "CMD", lg2::hex, req.command,
+                  "SEQ", req.sequence, "SIZE", reply.size(), "DATA",
+                  hexdump(reply));
     }
 }
 
