@@ -83,6 +83,8 @@ enum class Error
     unknownCommand,
     noHandler,
     replyOverflow,
+    /** @brief The handler sends the reply later through a ReplySink. */
+    deferred,
 };
 
 std::string_view toString(Error e) noexcept;
@@ -136,6 +138,30 @@ class Reply
     wire::ByteWriter payloadWriter;
 };
 
+/** @brief Sends the replies that handlers deferred.
+ *
+ *  A handler that waits for something, for example a D-Bus call, returns
+ *  Error::deferred and sends the reply through the sink once it is done.
+ */
+class ReplySink
+{
+  public:
+    ReplySink() = default;
+    ReplySink(const ReplySink&) = delete;
+    ReplySink& operator=(const ReplySink&) = delete;
+    ReplySink(ReplySink&&) = delete;
+    ReplySink& operator=(ReplySink&&) = delete;
+    virtual ~ReplySink() = default;
+
+    /** @brief Sends a deferred reply.
+     *
+     *  @param[in] req - The header of the request.
+     *  @param[in] reply - The reply packet.
+     */
+    virtual void sendReply(const Header& req,
+                           std::span<const uint8_t> reply) = 0;
+};
+
 /** @brief Handles all requests of one service ID. */
 class ServiceHandler
 {
@@ -154,7 +180,8 @@ class ServiceHandler
      *  @param[in] req - The request.
      *  @param[out] reply - The buffer for the reply packet.
      *
-     *  @return The size of the reply packet, or the error.
+     *  @return The size of the reply packet, or the error. Error::deferred
+     *          means that the reply is sent later through a ReplySink.
      */
     virtual HandlerResult handle(const Request& req,
                                  std::span<uint8_t> reply) = 0;

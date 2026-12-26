@@ -3,11 +3,17 @@
 #pragma once
 
 #include "ev_storage.hpp"
+#include "host_event.hpp"
 #include "net_config.hpp"
 #include "platform_info.hpp"
 #include "protocol.hpp"
 
+#include <sdbusplus/async.hpp>
+#include <sdbusplus/message/native_types.hpp>
+
 #include <cstdint>
+#include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -110,10 +116,11 @@ enum class SecurityState : uint8_t
     suiteB, ///< Also known as CNSA.
 };
 
-/** @name SMIF event logging commands
+/** @name SMIF host event commands
  *  @{
  */
-inline constexpr uint16_t smifCmdQuickEventLog = 0x0146;
+inline constexpr uint16_t smifCmdQuickAddEvent = 0x0146;
+inline constexpr uint16_t smifCmdQuickModifyEvent = 0x0148;
 /** @} */
 
 /** @name SMIF PlatDef commands
@@ -155,6 +162,16 @@ class SmifService : public ServiceHandler
     void setSegmentBusMap(std::unordered_map<uint8_t, int> segmentBusMap);
     void setPlatDef(std::vector<uint8_t> table);
 
+    /** @brief Keeps the host events as phosphor-logging entries.
+     *
+     *  The ID of an entry is the event number the host gets. Without this,
+     *  the host event commands fail.
+     *
+     *  @param[in] context - The context of the D-Bus calls.
+     *  @param[in] sink - Sends the replies, which wait for the D-Bus calls.
+     */
+    void setHostEventLog(sdbusplus::async::context& context, ReplySink& sink);
+
   private:
     using Writer = wire::ByteWriter;
 
@@ -177,6 +194,30 @@ class SmifService : public ServiceHandler
     static void securityStateGet(const Request& req, Writer& writer);
     static void securityStateSet(const Request& req, Writer& writer);
     void fieldAccess(const Request& req, Writer& writer);
+    /** @} */
+
+    /** @name Host events
+     *  Implemented in smif_event_log.cpp.
+     *
+     *  @return true if the reply is sent later through the reply sink.
+     *  @{
+     */
+    bool quickAddEvent(const Request& req, Writer& writer);
+    bool quickModifyEvent(const Request& req, Writer& writer);
+    sdbusplus::async::task<> addEvent(Header req, HostEvent event);
+    /** @brief Applies a change to the entry with the event number.
+     *
+     *  An event marked as repaired resolves the entry. Any other change
+     *  becomes a new entry that refers to the event number.
+     */
+    sdbusplus::async::task<> modifyEvent(Header req, uint32_t number,
+                                         HostEvent event);
+    /** @brief Creates a log entry and returns its path, or std::nullopt. */
+    sdbusplus::async::task<std::optional<sdbusplus::object_path>> createEntry(
+        const std::string& message, uint8_t severity,
+        const std::map<std::string, std::string>& data);
+    sdbusplus::async::task<> setResolution(sdbusplus::object_path path,
+                                           std::string resolution);
     /** @} */
 
     /** @name I2C proxy
@@ -204,6 +245,8 @@ class SmifService : public ServiceHandler
 
     EvStorage& evStorage;
     const NetworkProvider& network;
+    sdbusplus::async::context* ctx = nullptr;
+    ReplySink* replySink = nullptr;
     std::unordered_map<uint8_t, int> segmentToBus;
     std::vector<uint8_t> platDef;
     std::string boardSerial;

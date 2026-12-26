@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -121,6 +122,30 @@ class EchoService : public ServiceHandler
     }
 };
 
+/** @brief Defers every reply and keeps the request header. */
+class DeferringService : public ServiceHandler
+{
+  public:
+    HandlerResult handle(const Request& req,
+                         std::span<uint8_t> /*reply*/) override
+    {
+        pending = req.header;
+        return std::unexpected(Error::deferred);
+    }
+
+    uint8_t serviceId() const noexcept override
+    {
+        return 0x44;
+    }
+
+    std::string_view name() const noexcept override
+    {
+        return "deferring";
+    }
+
+    std::optional<Header> pending;
+};
+
 class DaemonTest : public ::testing::Test
 {
   protected:
@@ -191,6 +216,35 @@ TEST_F(DaemonTest, DropsShortPacket)
     channel->enqueue(pkt);
     EXPECT_TRUE(daemon->pump());
     EXPECT_TRUE(channel->written.empty());
+}
+
+TEST_F(DaemonTest, SendsDeferredReplyLater)
+{
+    auto handler = std::make_unique<DeferringService>();
+    auto* deferring = handler.get();
+    daemon->registerHandler(std::move(handler));
+
+    channel->enqueue(makePacket(0x44, 0x0146, {}, 5));
+    EXPECT_TRUE(daemon->pump());
+    EXPECT_TRUE(channel->written.empty());
+    ASSERT_TRUE(deferring->pending);
+
+    std::array<uint8_t, Header::wireSize + 1> buf{};
+    Reply out(buf);
+    out.payload().u8(0x00);
+    auto size = out.finish(*deferring->pending);
+    ASSERT_TRUE(size);
+    daemon->sendReply(*deferring->pending, std::span(buf).first(*size));
+
+    ASSERT_EQ(channel->written.size(), 1U);
+    auto hdr = parseHeader(channel->written.front());
+    EXPECT_EQ(hdr.command, 0x8146);
+    EXPECT_EQ(hdr.sequence, 5);
+
+    const auto* counters = daemon->stats().find(0x44, 0x0146);
+    ASSERT_NE(counters, nullptr);
+    EXPECT_EQ(counters->replied, 1U);
+    EXPECT_EQ(counters->dropped, 0U);
 }
 
 TEST_F(DaemonTest, ReplacesHandlerForSameService)

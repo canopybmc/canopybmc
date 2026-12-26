@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <span>
 #include <string>
 #include <string_view>
@@ -132,6 +133,18 @@ HandlerResult SmifService::handle(const Request& req, std::span<uint8_t> reply)
             break;
         case smifCmdSecurityStateSet:
             securityStateSet(req, writer);
+            break;
+        case smifCmdQuickAddEvent:
+            if (quickAddEvent(req, writer))
+            {
+                return std::unexpected(Error::deferred);
+            }
+            break;
+        case smifCmdQuickModifyEvent:
+            if (quickModifyEvent(req, writer))
+            {
+                return std::unexpected(Error::deferred);
+            }
             break;
         case smifCmdI2cTransaction:
             i2cTransaction(req, writer);

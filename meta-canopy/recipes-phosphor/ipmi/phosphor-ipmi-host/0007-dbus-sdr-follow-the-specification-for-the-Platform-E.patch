@@ -1,0 +1,92 @@
+From 9694800ac5463ae8961232af90a49cbbdbb2a637 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:25:15 +0100
+Subject: [PATCH] dbus-sdr: follow the specification for the Platform Event
+ generator ID
+
+The generator ID that ipmiSenPlatformEvent() computes does not follow
+table 32-1 of the IPMI specification.
+For the system interface it puts the channel number (0Fh) into bits
+15:12. The specification asks for 0 when the event message arrived over
+the system interface. For session-based channels such as LAN, rqSA is
+not set, so the generator ID only carries the channel. Byte 1 must hold
+a software ID or a slave address.
+
+Use the software ID as sent for the system interface, the slave address
+and LUN for IPMB, and the remote console software ID 81h (section 5.5)
+for the other channels.
+
+Tested: Built with dynamic sensors and ran the unit tests. Checked
+together with the change that logs the event: see there.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/sensorcommands.cpp | 32 ++++++++++++++++++++------------
+ 1 file changed, 20 insertions(+), 12 deletions(-)
+
+diff --git a/dbus-sdr/sensorcommands.cpp b/dbus-sdr/sensorcommands.cpp
+index dc37a10..5207e59 100644
+--- a/dbus-sdr/sensorcommands.cpp
++++ b/dbus-sdr/sensorcommands.cpp
+@@ -741,6 +741,8 @@ ipmi::RspType<> ipmiSenPlatformEvent(ipmi::Context::ptr ctx,
+     constexpr const uint8_t validEnvmRev = 0x04;
+     constexpr const uint8_t lastSensorType = 0x2C;
+     constexpr const uint8_t oemReserved = 0xC0;
++    // Software ID of the first remote console, IPMI spec section 5.5
++    constexpr const uint8_t remoteConsoleSoftwareID = 0x81;
+ 
+     uint8_t sysgeneratorID = 0;
+     uint8_t evmRev = 0;
+@@ -760,8 +762,12 @@ ipmi::RspType<> ipmiSenPlatformEvent(ipmi::Context::ptr ctx,
+         return ipmi::responseUnspecifiedError();
+     }
+ 
+-    if (static_cast<ipmi::EChannelMediumType>(chInfo.mediumType) ==
+-        ipmi::EChannelMediumType::systemInterface)
++    // Refer to IPMI Spec Table 32: SEL Event Records. Byte 1 holds the
++    // software ID or the IPMB slave address, byte 2 the channel the event
++    // arrived on (0 for the system interface and the primary IPMB) and the
++    // LUN of an IPMB requester.
++    auto mediumType = static_cast<ipmi::EChannelMediumType>(chInfo.mediumType);
++    if (mediumType == ipmi::EChannelMediumType::systemInterface)
+     {
+         p.unpack(sysgeneratorID, evmRev, sensorType, sensorNum, eventType,
+                  eventData1, eventData2, eventData3);
+@@ -770,21 +776,23 @@ ipmi::RspType<> ipmiSenPlatformEvent(ipmi::Context::ptr ctx,
+         {
+             return ipmi::responseInvalidFieldRequest();
+         }
+-        // Refer to IPMI Spec Table 32: SEL Event Records
+-        generatorID = (ctx->channel << 12) // Channel
+-                      | (0x0 << 10)        // Reserved
+-                      | (0x0 << 8)         // 0x0 for sys-soft ID
+-                      | sysgeneratorID;
++        generatorID = sysgeneratorID;
+     }
+     else
+     {
+         p.unpack(evmRev, sensorType, sensorNum, eventType, eventData1,
+                  eventData2, eventData3);
+-        // Refer to IPMI Spec Table 32: SEL Event Records
+-        generatorID = (ctx->channel << 12)      // Channel
+-                      | (0x0 << 10)             // Reserved
+-                      | ((ctx->lun & 0x3) << 8) // Lun
+-                      | (ctx->rqSA << 1);
++        if (mediumType == ipmi::EChannelMediumType::ipmb)
++        {
++            // rqSA is the 7-bit slave address of the requester
++            generatorID = (ctx->channel << 12)      // Channel
++                          | ((ctx->lun & 0x3) << 8) // Lun
++                          | ((ctx->rqSA << 1) & 0xFE);
++        }
++        else
++        {
++            generatorID = (ctx->channel << 12) | remoteConsoleSoftwareID;
++        }
+     }
+ 
+     if (!p.fullyUnpacked())
+-- 
+2.56.0
+

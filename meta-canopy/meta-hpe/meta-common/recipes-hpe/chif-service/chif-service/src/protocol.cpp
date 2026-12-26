@@ -37,6 +37,8 @@ std::string_view toString(Error e) noexcept
             return "no handler for service";
         case Error::replyOverflow:
             return "reply does not fit";
+        case Error::deferred:
+            return "reply deferred";
     }
     return "unknown error";
 }

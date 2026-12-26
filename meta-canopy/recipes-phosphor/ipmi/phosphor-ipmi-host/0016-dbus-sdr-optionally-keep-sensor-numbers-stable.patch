@@ -1,0 +1,351 @@
+From 9f8e34796abc798dd4f369717cd3fca6776e2291 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:43:49 +0100
+Subject: [PATCH] dbus-sdr: optionally keep sensor numbers stable
+
+dbus-sdr numbers the sensors by their position in the sorted list of
+sensor paths, and uses the same position as SDR record ID. When a
+sensor appears or disappears, for example the CPU and DIMM sensors
+when the host powers on or off, every sensor that sorts after it gets
+a new sensor number and record ID. Requesters that cache the SDR, SEL
+records that name a sensor number, and DCMI record IDs then point at
+the wrong sensor. Gerrit change 68083 addresses the same problem for
+the static sensors of hybrid builds.
+
+Add the persistent-sensor-numbers option, disabled by default, which
+keeps the current numbering. With it:
+
+- A sensor path keeps its sensor number while the sensor is absent.
+  New sensors get the lowest free number. Only when all 765 numbers
+  are taken, the number of an absent sensor is reused.
+- The assignment is stored in /var/lib/ipmi/sdr_sensor_numbers.json,
+  so it also survives restarts of ipmid and of the BMC.
+- The record ID of a sensor record is its sensor number, with the LUN
+  in bits 9:8. The other records (FRU, management controller and
+  entity association) follow from 0400h on, in the order of
+  getOtherSensorsDataRecord(), whose interface does not change.
+- Get SDR walks the record IDs in ascending order; 0000h and FFFFh
+  select the first and last record.
+
+Tested: Built with and without the option and ran the unit tests. Not
+tested on hardware yet; to be verified by comparing "ipmitool sdr
+elist" with the host off and on, where the sensors that exist in both
+states must keep their numbers.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/sdrutils.cpp       |  99 +++++++++++++++++++++++++++++++--
+ dbus-sdr/sensorcommands.cpp | 106 +++++++++++++++++++++++++++++++++---
+ meson.build                 |   1 +
+ meson.options               |   9 +++
+ 4 files changed, 204 insertions(+), 11 deletions(-)
+
+diff --git a/dbus-sdr/sdrutils.cpp b/dbus-sdr/sdrutils.cpp
+index 9e352b1..f6feb51 100644
+--- a/dbus-sdr/sdrutils.cpp
++++ b/dbus-sdr/sdrutils.cpp
+@@ -26,8 +26,12 @@
+ #include <xyz/openbmc_project/Sensor/Threshold/Warning/common.hpp>
+ #include <xyz/openbmc_project/Sensor/Value/common.hpp>
+ 
++#include <filesystem>
+ #include <fstream>
++#include <limits>
++#include <map>
+ #include <optional>
++#include <set>
+ #include <unordered_set>
+ 
+ using ObjectMapper = sdbusplus::common::xyz::openbmc_project::ObjectMapper;
+@@ -234,6 +238,74 @@ uint16_t getSensorSubtree(std::shared_ptr<const SensorSubTree>& subtree)
+     return sensorUpdatedIndex;
+ }
+ 
++#ifdef FEATURE_PERSISTENT_SENSOR_NUMBERS
++static constexpr const char* sensorNumberFile =
++    "/var/lib/ipmi/sdr_sensor_numbers.json";
++
++static std::map<std::string, uint16_t> loadSensorNumbers()
++{
++    std::map<std::string, uint16_t> assigned;
++    std::ifstream file(sensorNumberFile);
++    if (!file.good())
++    {
++        return assigned;
++    }
++    nlohmann::json json = nlohmann::json::parse(file, nullptr, false);
++    if (!json.is_object())
++    {
++        lg2::error("Ignoring invalid sensor number file {FILE}", "FILE",
++                   sensorNumberFile);
++        return assigned;
++    }
++    std::set<uint16_t> used;
++    for (const auto& [path, value] : json.items())
++    {
++        if (!value.is_number_unsigned())
++        {
++            continue;
++        }
++        uint64_t value64 = value.get<uint64_t>();
++        if (value64 > std::numeric_limits<uint16_t>::max())
++        {
++            continue;
++        }
++        auto number = static_cast<uint16_t>(value64);
++        if (!ipmi::isAssignableSensorNumber(number) ||
++            !used.insert(number).second)
++        {
++            continue;
++        }
++        assigned.emplace(path, number);
++    }
++    return assigned;
++}
++
++static void saveSensorNumbers(const std::map<std::string, uint16_t>& assigned)
++{
++    namespace fs = std::filesystem;
++    fs::path file(sensorNumberFile);
++    fs::path tmp = file;
++    tmp += ".tmp";
++    std::error_code ec;
++    fs::create_directories(file.parent_path(), ec);
++    {
++        std::ofstream out(tmp, std::ios::trunc);
++        out << nlohmann::json(assigned).dump(4) << '\n';
++        if (!out.good())
++        {
++            lg2::error("Failed to write {FILE}", "FILE", tmp);
++            return;
++        }
++    }
++    fs::rename(tmp, file, ec);
++    if (ec)
++    {
++        lg2::error("Failed to write {FILE}: {ERROR}", "FILE", file, "ERROR",
++                   ec.message());
++    }
++}
++#endif
++
+ bool getSensorNumMap(std::shared_ptr<SensorNumMap>& sensorNumMap)
+ {
+     static std::shared_ptr<SensorNumMap> sensorNumMapPtr;
+@@ -260,14 +332,33 @@ bool getSensorNumMap(std::shared_ptr<SensorNumMap>& sensorNumMap)
+         present.push_back(sensor.first);
+     }
+ 
++#ifdef FEATURE_PERSISTENT_SENSOR_NUMBERS
++    // Sensors keep their numbers while they are absent and across restarts.
++    static std::optional<std::map<std::string, uint16_t>> assigned;
++    if (!assigned)
++    {
++        assigned = loadSensorNumbers();
++    }
++    if (ipmi::assignSensorNumbers(*assigned, present))
++    {
++        saveSensorNumbers(*assigned);
++    }
++#else
+     // Number the sensors in the order of their paths.
+-    std::map<std::string, uint16_t> assigned;
+-    ipmi::assignSensorNumbers(assigned, present);
++    std::optional<std::map<std::string, uint16_t>> assigned{std::in_place};
++    ipmi::assignSensorNumbers(*assigned, present);
++#endif
+ 
++    // Only the sensors that exist are in the map.
+     sensorNumMapPtr = std::make_shared<SensorNumMap>();
+-    for (const auto& [path, number] : assigned)
++    for (const auto& path : present)
+     {
+-        sensorNumMapPtr->insert(SensorNumMap::value_type(number, path));
++        auto number = assigned->find(path);
++        if (number != assigned->end())
++        {
++            sensorNumMapPtr->insert(
++                SensorNumMap::value_type(number->second, path));
++        }
+     }
+     sensorNumMap = sensorNumMapPtr;
+     sensorNumMapUpdated = true;
+diff --git a/dbus-sdr/sensorcommands.cpp b/dbus-sdr/sensorcommands.cpp
+index bd721cc..2f492aa 100644
+--- a/dbus-sdr/sensorcommands.cpp
++++ b/dbus-sdr/sensorcommands.cpp
+@@ -2213,15 +2213,49 @@ bool constructVrSdr(ipmi::Context::ptr ctx,
+ 
+ uint16_t getNumberOfSensors()
+ {
+-    std::shared_ptr<const SensorSubTree> sensorTree;
+-    details::getSensorSubtree(sensorTree);
+-    if (!sensorTree)
++    std::shared_ptr<SensorNumMap> sensorNumMap;
++    details::getSensorNumMap(sensorNumMap);
++    if (!sensorNumMap)
+     {
+         return 0;
+     }
+-    return std::min(sensorTree->size(), maxIPMISensors);
++    return std::min(sensorNumMap->size(), maxIPMISensors);
+ }
+ 
++#ifdef FEATURE_PERSISTENT_SENSOR_NUMBERS
++// With persistent sensor numbers, the record ID of a sensor record is its
++// sensor number, with the LUN in bits 9:8. The other records follow from
++// otherRecordIdBase on, in the order of getOtherSensorsDataRecord().
++static constexpr uint16_t otherRecordIdBase = 0x0400;
++
++// The record IDs of all records in the SDR repository, in ascending order
++static std::vector<uint16_t> getSdrRecordIds(ipmi::Context::ptr ctx)
++{
++    std::vector<uint16_t> recordIds;
++    std::shared_ptr<SensorNumMap> sensorNumMap;
++    details::getSensorNumMap(sensorNumMap);
++    if (sensorNumMap)
++    {
++        for (const auto& sensor : sensorNumMap->left)
++        {
++            recordIds.push_back(sensor.first);
++        }
++    }
++    std::ranges::sort(recordIds);
++    size_t otherCount = ipmi::sensor::getOtherSensorsCount(ctx);
++    if (otherCount != std::numeric_limits<size_t>::max())
++    {
++        for (size_t index = 0;
++             index < otherCount && otherRecordIdBase + index < lastRecordIndex;
++             index++)
++        {
++            recordIds.push_back(otherRecordIdBase + index);
++        }
++    }
++    return recordIds;
++}
++#endif
++
+ static int getSensorDataRecord(
+     ipmi::Context::ptr ctx,
+     const std::unordered_set<std::string>& ipmiDecoratorPaths,
+@@ -2229,6 +2263,65 @@ static int getSensorDataRecord(
+     uint8_t readBytes = std::numeric_limits<uint8_t>::max())
+ {
+     recordData.clear();
++    std::string connection;
++    std::string path;
++    std::vector<std::string> interfaces;
++
++#ifdef FEATURE_PERSISTENT_SENSOR_NUMBERS
++    std::vector<uint16_t> recordIds = getSdrRecordIds(ctx);
++    if (recordIds.empty())
++    {
++        lg2::error("getSensorDataRecord: SDR repository is empty");
++        return GENERAL_ERROR;
++    }
++    std::vector<uint16_t>::const_iterator record;
++    if (recordID == 0)
++    {
++        record = recordIds.begin();
++    }
++    else if (recordID == lastRecordIndex)
++    {
++        record = std::prev(recordIds.end());
++    }
++    else
++    {
++        record = std::ranges::lower_bound(recordIds, recordID);
++        if (record == recordIds.end() || *record != recordID)
++        {
++            lg2::error("getSensorDataRecord: no record {RECORD}", "RECORD",
++                       recordID);
++            return GENERAL_ERROR;
++        }
++    }
++    recordID = *record;
++    int nextRecord = std::next(record) == recordIds.end() ? lastRecordIndex
++                                                          : *std::next(record);
++
++    if (recordID >= otherRecordIdBase)
++    {
++        // getOtherSensorsDataRecord() counts its records after the sensors.
++        if (ipmi::sensor::getOtherSensorsDataRecord(
++                ctx, ipmi::getNumberOfSensors() + recordID - otherRecordIdBase,
++                recordData) < 0 ||
++            recordData.size() < sizeof(get_sdr::SensorDataRecordHeader))
++        {
++            return GENERAL_ERROR;
++        }
++        recordData[0] = recordID & 0xFF;
++        recordData[1] = recordID >> 8;
++        return nextRecord;
++    }
++
++    // The record ID of a sensor record is the sensor number.
++    uint16_t sensorNum = recordID;
++    auto status =
++        getSensorConnectionByNumber(sensorNum, connection, path, &interfaces);
++    if (status)
++    {
++        lg2::error("getSensorDataRecord: getSensorConnection error");
++        return GENERAL_ERROR;
++    }
++#else
+     size_t lastRecord = ipmi::getNumberOfSensors() +
+                         ipmi::sensor::getOtherSensorsCount(ctx) - 1;
+     uint16_t nextRecord(recordID + 1);
+@@ -2262,9 +2355,6 @@ static int getSensorDataRecord(
+     // Numbers. The IPMI sensor numbers are not linear, and have a reserved
+     // gap at 0xff. This code creates 254 sensors per LUN, excepting LUN 2
+     // which has special meaning.
+-    std::string connection;
+-    std::string path;
+-    std::vector<std::string> interfaces;
+     uint16_t sensNumFromRecID{recordID};
+     uint8_t recordLun = lun0;
+     if ((recordID > lun0MaxSensorNum) && (recordID < lun1MaxSensorNum))
+@@ -2311,6 +2401,8 @@ static int getSensorDataRecord(
+         return GENERAL_ERROR;
+     }
+ 
++#endif
++
+     // Construct full record (SDR type 1) for the threshold sensors
+     if (std::find(interfaces.begin(), interfaces.end(),
+                   SensorValue::interface) != interfaces.end())
+diff --git a/meson.build b/meson.build
+index 8cf8428..24367cd 100644
+--- a/meson.build
++++ b/meson.build
+@@ -104,6 +104,7 @@ feature_map = {
+     'sensors-cache': '-DFEATURE_SENSORS_CACHE',
+     'dynamic-storages-only': '-DFEATURE_DYNAMIC_STORAGES_ONLY',
+     'sel-phosphor-logging': '-DFEATURE_SEL_PHOSPHOR_LOGGING',
++    'persistent-sensor-numbers': '-DFEATURE_PERSISTENT_SENSOR_NUMBERS',
+     'arm-sbmr': '-DARM_SBMR_SUPPORT',
+ }
+ 
+diff --git a/meson.options b/meson.options
+index 0089304..1c36697 100644
+--- a/meson.options
++++ b/meson.options
+@@ -244,6 +244,15 @@ option(
+     description: 'Read the dbus-sdr SEL from phosphor-logging entries',
+ )
+ 
++# Keep the dbus-sdr sensor numbers of sensors that disappear and store them
++# across restarts, and use the sensor number as SDR record ID.
++option(
++    'persistent-sensor-numbers',
++    type: 'feature',
++    value: 'disabled',
++    description: 'Keep dbus-sdr sensor numbers stable when sensors come and go',
++)
++
+ # open-power specific functionality.
+ option(
+     'open-power',
+-- 
+2.56.0
+

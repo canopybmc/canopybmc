@@ -1,0 +1,100 @@
+From cc1e3c8e26a4a82887cc9f938f0cc68acc20ea5d Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:45:34 +0100
+Subject: [PATCH] dbus-sdr: make the Management Engine locator record optional
+
+The dbus-sdr SDR repository always carries a Management Controller
+Device Locator record for an Intel Management Engine at slave address
+2Ch on IPMB channel 6, next to the record for the BMC. Platforms where
+the BMC cannot reach it over IPMB, advertise a controller that does not
+answer.
+
+Add the sdr-me-locator option, enabled by default, which keeps the
+record.
+
+Tested: Built with the option enabled and disabled and ran the unit
+tests. Not tested on hardware yet; to be verified with "ipmitool sdr
+elist mcloc", which must only list the BMC with the option disabled.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/storagecommands.cpp         | 2 ++
+ include/dbus-sdr/storagecommands.hpp | 6 ++++++
+ meson.build                          | 1 +
+ meson.options                        | 9 +++++++++
+ 4 files changed, 18 insertions(+)
+
+diff --git a/dbus-sdr/storagecommands.cpp b/dbus-sdr/storagecommands.cpp
+index 97c748a..d381f63 100644
+--- a/dbus-sdr/storagecommands.cpp
++++ b/dbus-sdr/storagecommands.cpp
+@@ -1615,6 +1615,7 @@ std::vector<uint8_t> getType12SDRs(uint16_t index, uint16_t recordId)
+         uint8_t* bmcPtr = reinterpret_cast<uint8_t*>(&bmc);
+         resp.insert(resp.end(), bmcPtr, bmcPtr + sizeof(Type12Record));
+     }
++#ifdef FEATURE_SDR_ME_LOCATOR
+     else if (index == 1)
+     {
+         std::string meName = "Mgmt Engine";
+@@ -1622,6 +1623,7 @@ std::vector<uint8_t> getType12SDRs(uint16_t index, uint16_t recordId)
+         uint8_t* mePtr = reinterpret_cast<uint8_t*>(&me);
+         resp.insert(resp.end(), mePtr, mePtr + sizeof(Type12Record));
+     }
++#endif
+     else
+     {
+         throw std::runtime_error(
+diff --git a/include/dbus-sdr/storagecommands.hpp b/include/dbus-sdr/storagecommands.hpp
+index 789a99c..11fab61 100644
+--- a/include/dbus-sdr/storagecommands.hpp
++++ b/include/dbus-sdr/storagecommands.hpp
+@@ -122,7 +122,13 @@ namespace ipmi
+ namespace storage
+ {
+ 
++#ifdef FEATURE_SDR_ME_LOCATOR
++// The BMC and the Intel Management Engine
+ constexpr const size_t type12Count = 2;
++#else
++// The BMC
++constexpr const size_t type12Count = 1;
++#endif
+ ipmi::Cc getFruSdrs(ipmi::Context::ptr ctx, size_t index,
+                     get_sdr::SensorDataFruRecord& resp);
+ 
+diff --git a/meson.build b/meson.build
+index 24367cd..6848d5e 100644
+--- a/meson.build
++++ b/meson.build
+@@ -105,6 +105,7 @@ feature_map = {
+     'dynamic-storages-only': '-DFEATURE_DYNAMIC_STORAGES_ONLY',
+     'sel-phosphor-logging': '-DFEATURE_SEL_PHOSPHOR_LOGGING',
+     'persistent-sensor-numbers': '-DFEATURE_PERSISTENT_SENSOR_NUMBERS',
++    'sdr-me-locator': '-DFEATURE_SDR_ME_LOCATOR',
+     'arm-sbmr': '-DARM_SBMR_SUPPORT',
+ }
+ 
+diff --git a/meson.options b/meson.options
+index 1c36697..3ae546c 100644
+--- a/meson.options
++++ b/meson.options
+@@ -253,6 +253,15 @@ option(
+     description: 'Keep dbus-sdr sensor numbers stable when sensors come and go',
+ )
+ 
++# The dbus-sdr SDR repository has a Management Controller Device Locator
++# record for an Intel Management Engine at slave address 2Ch on channel 6.
++option(
++    'sdr-me-locator',
++    type: 'feature',
++    value: 'enabled',
++    description: 'Add an Intel ME locator record to the dbus-sdr SDR',
++)
++
+ # open-power specific functionality.
+ option(
+     'open-power',
+-- 
+2.56.0
+

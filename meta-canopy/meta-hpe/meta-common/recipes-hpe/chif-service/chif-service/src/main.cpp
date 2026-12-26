@@ -248,6 +248,7 @@ int main(int argc, char** argv)
     auto smif =
         std::make_unique<chif::SmifService>(evStorage, platform, network);
     installPlatDef(*smif, platform.serverId);
+    smif->setHostEventLog(ctx, daemon);
     daemon.registerHandler(std::move(smif));
     daemon.registerHandler(std::make_unique<chif::HealthService>());
 

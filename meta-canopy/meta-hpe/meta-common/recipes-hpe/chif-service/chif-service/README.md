@@ -18,6 +18,14 @@ The service owns the D-Bus name `xyz.openbmc_project.Chif`. The object
 `xyz.openbmc_project.Common.FactoryReset`, which empties the EV store (for
 platform-init CMOS reset).
 
+The events the host BIOS reports with the SMIF commands 0x0146 (quick add) and
+0x0148 (quick modify) are kept in phosphor-logging only. Each event becomes an
+entry created through `xyz.openbmc_project.Logging.Create`, and the ID of the
+entry is the event number reported to the host. An event marked as repaired
+gets `Resolved` set. The message and resolution come from the event table in
+`host_event_registry.cpp`. These replies wait for phosphor-logging: the handler
+returns `chif::Error::deferred` and sends the reply through the daemon later.
+
 ## Conventions
 
 - Protocol, file and store code returns `std::expected` or `std::optional`.

@@ -16,7 +16,7 @@
 namespace chif
 {
 
-class ChifDaemon
+class ChifDaemon final : public ReplySink
 {
   public:
     explicit ChifDaemon(std::unique_ptr<Channel> channel);
@@ -25,7 +25,7 @@ class ChifDaemon
     ChifDaemon& operator=(const ChifDaemon&) = delete;
     ChifDaemon(ChifDaemon&&) = delete;
     ChifDaemon& operator=(ChifDaemon&&) = delete;
-    ~ChifDaemon() = default;
+    ~ChifDaemon() override = default;
 
     /** @brief Registers a service handler.
      *
@@ -42,6 +42,9 @@ class ChifDaemon
      */
     std::optional<std::span<const uint8_t>> process(
         std::span<const uint8_t> request);
+
+    /** @brief Sends a reply that a handler deferred. */
+    void sendReply(const Header& req, std::span<const uint8_t> reply) override;
 
     /** @brief Reads one packet from the channel, handles it and sends the
      *         reply.

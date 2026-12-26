@@ -1,0 +1,99 @@
+From c4bc67bfab43bc84bb1c483d98fe22e829b2f693 Mon Sep 17 00:00:00 2001
+From: Tan Siewert <tan.siewert@9elements.com>
+Date: Sat, 19 Dec 2026 03:40:33 +0100
+Subject: [PATCH] dbus-sdr: implement Delete SEL Entry for the phosphor-logging
+ SEL
+
+dbus-sdr does not implement Delete SEL Entry, so a SEL entry cannot be
+deleted over IPMI.
+
+With sel-phosphor-logging, resolve the record ID and delete the record
+through the SELDelete method of phosphor-sel-logger, which it provides
+via the send-to-logger and sel-delete meson option. A reservation is
+required, and is cancelled after the deletion. Get SEL Info reports
+Delete SEL Entry as supported.
+
+Tested: Built with and without sel-phosphor-logging and ran the unit
+tests. Not tested on hardware yet; to be verified with "ipmitool sel
+delete <id>" and checking that the logging entry with that Id is gone.
+
+Upstream-Status: Pending
+Signed-off-by: Tan Siewert <tan.siewert@9elements.com>
+---
+ dbus-sdr/storagecommands.cpp | 45 +++++++++++++++++++++++++++++++++++-
+ 1 file changed, 44 insertions(+), 1 deletion(-)
+
+diff --git a/dbus-sdr/storagecommands.cpp b/dbus-sdr/storagecommands.cpp
+index d0e5de5..97c748a 100644
+--- a/dbus-sdr/storagecommands.cpp
++++ b/dbus-sdr/storagecommands.cpp
+@@ -1479,8 +1479,9 @@ ipmi::RspType<uint8_t,  // SEL version
+         }
+     }
+     uint32_t eraseTimestamp = dynamic_sensors::ipmi::sel::erase_time::get();
++    // Reserve SEL and Delete SEL Entry are supported.
+     constexpr uint8_t operationSupport =
+-        dynamic_sensors::ipmi::sel::selOperationSupport;
++        dynamic_sensors::ipmi::sel::selOperationSupport | 0x08;
+     constexpr uint16_t freeSpace = 0xFFFF;
+ 
+     return ipmi::responseSuccess(
+@@ -1532,6 +1533,42 @@ ipmi::RspType<uint16_t,            // Next Record ID
+     return ipmi::responseSuccess(nextRecordID, data);
+ }
+ 
++ipmi::RspType<uint16_t> ipmiStorageDeleteSELEntryLogging(
++    ipmi::Context::ptr ctx, uint16_t reservationID, uint16_t targetID)
++{
++    using namespace sel_logging;
++    if (!checkSELReservation(reservationID))
++    {
++        return ipmi::responseInvalidReservationId();
++    }
++    if (auto cc = refreshCache(ctx); cc != ipmi::ccSuccess)
++    {
++        return ipmi::response(cc);
++    }
++
++    auto it = findEntry(targetID);
++    if (it == entries.end())
++    {
++        return ipmi::responseSensorInvalid();
++    }
++    uint16_t recordId = it->first;
++
++    boost::system::error_code ec =
++        ipmi::callDbusMethod(ctx, ipmiSELObject, ipmiSELPath,
++                             ipmiSELAddInterface, "SELDelete", recordId);
++    if (ec)
++    {
++        lg2::error("Failed to delete SEL record {RECORD}: {ERROR}", "RECORD",
++                   recordId, "ERROR", ec.message());
++        return ipmi::responseUnspecifiedError();
++    }
++
++    // Per the IPMI spec, need to cancel any reservation when a SEL entry is
++    // deleted
++    cancelSELReservation();
++    invalidateCache();
++    return ipmi::responseSuccess(recordId);
++}
+ #endif // FEATURE_SEL_PHOSPHOR_LOGGING
+ 
+ std::vector<uint8_t> getType8SDRs(
+@@ -1625,6 +1662,12 @@ void registerStorageFunctions()
+     ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnStorage,
+                           ipmi::storage::cmdGetSelEntry, ipmi::Privilege::User,
+                           ipmiStorageGetSELEntryLogging);
++
++    // <Delete SEL Entry>
++    ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnStorage,
++                          ipmi::storage::cmdDeleteSelEntry,
++                          ipmi::Privilege::Operator,
++                          ipmiStorageDeleteSELEntryLogging);
+ #else
+     // <Get SEL Info>
+     ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnStorage,
+-- 
+2.56.0
+

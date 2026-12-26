@@ -1,0 +1,106 @@
+From 15504ad5863142b6195923ac92de64b8a1aa7b58 Mon Sep 17 00:00:00 2001
+From: Ana Bobillo <anabobillo3@gmail.com>
+Date: Sat, 31 Oct 2026 00:06:22 +0100
+Subject: [PATCH] dbus-sdr: getFruSdrs: copy FRU data before yields
+
+getFruSdrs() held references into deviceHashes (bus, address and the
+entry for the FRU ID) and a pointer to the FRU's properties in frus
+across the entity-manager decorator lookups, which yield. The
+FruDevice InterfacesAdded/InterfacesRemoved matches rewrite both
+containers meanwhile, so a FRU added or removed during Get SDR or Get
+Device SDR left getFruSdrs() reading freed memory when it looked up
+the FRU name.
+
+Copy the FRU ID, bus, address and the FRU's properties before the
+first lookup. Also reject index == deviceHashes.size(), which pointed
+at end(); the only caller passes a smaller index today.
+
+Tested: ran ipmid (ASan build, dynamic sensor provider only) on a
+private D-Bus with a stub FruDevice holding one FRU and a stub mapper
+that sends InterfacesRemoved for it before answering getFruSdrs()'s
+GetSubTreePaths call. Get Device SDR, record 0 (the FRU record):
+- before: heap-use-after-free in getFruSdrs() reading the FRU name;
+  ipmid aborts
+- after: the FRU record is returned from the copied data, no ASan
+  report; the next request returns the type 12 record, now record 0
+
+Change-Id: I7049e337ef162dba8d03ccc0ee52f768f3943e39
+Signed-off-by: Ana Bobillo <anabobillo3@gmail.com>
+Upstream-Status: Submitted [https://gerrit.openbmc.org/c/openbmc/phosphor-host-ipmid/+/97216]
+---
+ dbus-sdr/storagecommands.cpp | 25 ++++++++++++++++---------
+ 1 file changed, 16 insertions(+), 9 deletions(-)
+
+diff --git a/dbus-sdr/storagecommands.cpp b/dbus-sdr/storagecommands.cpp
+index 6de099c..72b2073 100644
+--- a/dbus-sdr/storagecommands.cpp
++++ b/dbus-sdr/storagecommands.cpp
+@@ -548,25 +548,30 @@ ipmi::Cc getFruSdrCount(ipmi::Context::ptr, size_t& count)
+ ipmi::Cc getFruSdrs([[maybe_unused]] ipmi::Context::ptr ctx, size_t index,
+                     get_sdr::SensorDataFruRecord& resp)
+ {
+-    if (deviceHashes.size() < index)
++    if (index >= deviceHashes.size())
+     {
+         return ipmi::ccInvalidFieldRequest;
+     }
++
++    // Copy what is used from deviceHashes and frus: the entity-manager
++    // decorator lookups below yield, and the FruDevice matches may rewrite
++    // both meanwhile.
+     auto device = deviceHashes.begin() + index;
+-    uint16_t& bus = device->second.first;
+-    uint8_t& address = device->second.second;
++    uint8_t fruId = device->first;
++    uint16_t bus = device->second.first;
++    uint8_t address = device->second.second;
+ 
+-    boost::container::flat_map<std::string, Value>* fruData = nullptr;
++    const boost::container::flat_map<std::string, Value>* fruDevice = nullptr;
+     auto fru = std::find_if(
+         frus.begin(), frus.end(),
+-        [bus, address, &fruData](ManagedEntry& entry) {
++        [bus, address, &fruDevice](ManagedEntry& entry) {
+             auto findFruDevice =
+                 entry.second.find("xyz.openbmc_project.FruDevice");
+             if (findFruDevice == entry.second.end())
+             {
+                 return false;
+             }
+-            fruData = &(findFruDevice->second);
++            fruDevice = &(findFruDevice->second);
+             auto findBus = findFruDevice->second.find("BUS");
+             auto findAddress = findFruDevice->second.find("ADDRESS");
+             if (findBus == findFruDevice->second.end() ||
+@@ -588,6 +593,8 @@ ipmi::Cc getFruSdrs([[maybe_unused]] ipmi::Context::ptr ctx, size_t index,
+     {
+         return ipmi::ccResponseError;
+     }
++    const boost::container::flat_map<std::string, Value> fruData = *fruDevice;
++
+     std::string name;
+     uint8_t entityID = 0;
+     uint8_t entityInstance = 0x1;
+@@ -693,8 +700,8 @@ ipmi::Cc getFruSdrs([[maybe_unused]] ipmi::Context::ptr ctx, size_t index,
+ 
+     for (const std::string& prop : nameProperties)
+     {
+-        auto findProp = fruData->find(prop);
+-        if (findProp != fruData->end())
++        auto findProp = fruData.find(prop);
++        if (findProp != fruData.end())
+         {
+             name = std::get<std::string>(findProp->second);
+             break;
+@@ -716,7 +723,7 @@ ipmi::Cc getFruSdrs([[maybe_unused]] ipmi::Context::ptr ctx, size_t index,
+     resp.header.recordType = get_sdr::SENSOR_DATA_FRU_RECORD;
+     resp.header.recordLength = sizeof(resp.body) + sizeof(resp.key) - sizeDiff;
+     resp.key.deviceAddress = 0x20;
+-    resp.key.fruID = device->first;
++    resp.key.fruID = fruId;
+     resp.key.accessLun = 0x80; // logical / physical fru device
+     resp.key.channelNumber = 0x0;
+     resp.body.reserved = 0x0;
+-- 
+2.56.0
+
