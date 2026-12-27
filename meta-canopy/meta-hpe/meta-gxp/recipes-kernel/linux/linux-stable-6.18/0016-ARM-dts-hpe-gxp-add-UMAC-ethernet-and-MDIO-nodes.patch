@@ -1,4 +1,4 @@
-From 5bc30387a0a4d8e388cb9f725a4120c81ce31402 Mon Sep 17 00:00:00 2001
+From ca7d977947147584df1ba5d5f0f76dc950bc7566 Mon Sep 17 00:00:00 2001
 From: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
 Date: Thu, 5 Feb 2026 11:05:29 +0100
 Subject: [PATCH] ARM: dts: hpe-gxp: add UMAC ethernet and MDIO nodes
@@ -16,12 +16,13 @@ through the host NIC, with an internal PHY on mdio1.
 Upstream-Status: Pending
 
 Signed-off-by: Marcello Sylvester Bauer <marcello.bauer@9elements.com>
+Signed-off-by: Michal Gorlas <michal.gorlas@9elements.com>
 ---
  arch/arm/boot/dts/hpe/hpe-gxp.dts | 56 +++++++++++++++++++++++++++++++
  1 file changed, 56 insertions(+)
 
 diff --git a/arch/arm/boot/dts/hpe/hpe-gxp.dts b/arch/arm/boot/dts/hpe/hpe-gxp.dts
-index 6f86a011f59f..d1cdb46f8489 100644
+index 6f86a011f59f..0f2102c5614b 100644
 --- a/arch/arm/boot/dts/hpe/hpe-gxp.dts
 +++ b/arch/arm/boot/dts/hpe/hpe-gxp.dts
 @@ -14,6 +14,8 @@ aliases {
@@ -37,60 +38,62 @@ index 6f86a011f59f..d1cdb46f8489 100644
  			};
  		};
  
-+		mdio0: mdio@c0004080 {
-+			compatible = "hpe,gxp-umac-mdio";
-+			reg = <0xc0004080 0x10>;
-+			#address-cells = <1>;
-+			#size-cells = <0>;
-+
-+			ext_phy0: ethernet-phy@0 {
-+				compatible = "ethernet-phy-ieee802.3-c22";
-+				phy-mode = "sgmii";
-+				reg = <0>;
-+			};
-+		};
-+
-+		mdio1: mdio@c0005080 {
-+			compatible = "hpe,gxp-umac-mdio";
-+			reg = <0xc0005080 0x10>;
-+			#address-cells = <1>;
-+			#size-cells = <0>;
-+
-+			int_phy0: ethernet-phy@0 {
-+				compatible = "ethernet-phy-ieee802.3-c22";
-+				phy-mode = "gmii";
-+				reg = <0>;
-+			};
-+
-+			int_phy1: ethernet-phy@1 {
-+				compatible = "ethernet-phy-ieee802.3-c22";
-+				phy-mode = "gmii";
-+				reg = <1>;
-+			};
++		gxp_reset: reset-controller@c00000c0 {
++			compatible = "hpe,gxp-reset";
++			reg = <0xc00000c0 0x4>;
++			#reset-cells = <1>;
 +		};
 +
 +		umac0: ethernet@c0004000 {
 +			compatible = "hpe,gxp-umac";
-+			reg = <0xc0004000 0x80>;
++			reg = <0xc0004000 0x100>;
++			resets = <&gxp_reset 2>;
 +			interrupts = <10>;
 +			interrupt-parent = <&vic0>;
++			phy-mode = "sgmii";
 +			phy-handle = <&ext_phy0>;
-+			int-phy-handle = <&int_phy0>;
++			pcs-handle = <&int_pcs0>;
 +			nvmem-cells = <&mac0>;
 +			nvmem-cell-names = "mac-address";
++
++			mdio {
++				#address-cells = <1>;
++				#size-cells = <0>;
++
++				ext_phy0: ethernet-phy@0 {
++					reg = <0>;
++				};
++			};
 +		};
 +
 +		umac1: ethernet@c0005000 {
 +			compatible = "hpe,gxp-umac";
-+			reg = <0xc0005000 0x80>;
++			reg = <0xc0005000 0x100>;
++			resets = <&gxp_reset 7>;
 +			interrupts = <11>;
 +			interrupt-parent = <&vic0>;
-+			phy-handle = <&int_phy1>;
 +			use-ncsi;
 +			nvmem-cells = <&mac1>;
 +			nvmem-cell-names = "mac-address";
++			fixed-link {
++				speed = <100>;
++				full-duplex;
++			};
++
++
++			mdio {
++				#address-cells = <1>;
++				#size-cells = <0>;
++
++				int_pcs0: ethernet@0 {
++					compatible = "hpe,gxp-umac-pcs";
++					reg = <0>;
++				};
++			};
 +		};
 +
  		fanctrl: fan-controller@c1000c00 {
  			compatible = "hpe,gxp-fan-ctrl";
  			reg = <0xc1000c00 0x200>,
+-- 
+2.56.1

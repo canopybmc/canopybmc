@@ -1,0 +1,56 @@
+From e9a8053da4aae205007270d33cc0d66f0a721dbe Mon Sep 17 00:00:00 2001
+From: Michal Gorlas <michal.gorlas@9elements.com>
+Date: Thu, 17 Dec 2026 13:11:09 +0100
+Subject: [PATCH] dt-bindings: net: ethernet-controller: Add use-ncsi
+
+The use-ncsi property is used by faraday,ftgmac100. Add it
+to ethernet-controller so that future bindings do not have
+to redefine it, and drop its definition from faraday,ftgmac100.
+
+Signed-off-by: Michal Gorlas <michal.gorlas@9elements.com>
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Reviewed-by: Andrew Lunn <andrew@lunn.ch>
+
+Upstream-Status: Submitted
+---
+ .../devicetree/bindings/net/ethernet-controller.yaml       | 6 ++++++
+ .../devicetree/bindings/net/faraday,ftgmac100.yaml         | 7 -------
+ 2 files changed, 6 insertions(+), 7 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/net/ethernet-controller.yaml b/Documentation/devicetree/bindings/net/ethernet-controller.yaml
+index 30b2a335116e..e85ef9c68ee6 100644
+--- a/Documentation/devicetree/bindings/net/ethernet-controller.yaml
++++ b/Documentation/devicetree/bindings/net/ethernet-controller.yaml
+@@ -142,6 +142,12 @@ properties:
+       - auto
+       - in-band-status
+ 
++  use-ncsi:
++    description:
++      Specifies a MAC that is connected to NC-SI sideband interface of
++      a network controller instead of a PHY.
++    type: boolean
++
+   fixed-link:
+     oneOf:
+       - $ref: /schemas/types.yaml#/definitions/uint32-array
+diff --git a/Documentation/devicetree/bindings/net/faraday,ftgmac100.yaml b/Documentation/devicetree/bindings/net/faraday,ftgmac100.yaml
+index d14410018bcf..6c53179ca474 100644
+--- a/Documentation/devicetree/bindings/net/faraday,ftgmac100.yaml
++++ b/Documentation/devicetree/bindings/net/faraday,ftgmac100.yaml
+@@ -51,13 +51,6 @@ properties:
+ 
+   phy-handle: true
+ 
+-  use-ncsi:
+-    description:
+-      Use the NC-SI stack instead of an MDIO PHY. Currently assumes
+-      rmii (100bT) but kept as a separate property in case NC-SI grows support
+-      for a gigabit link.
+-    type: boolean
+-
+   no-hw-checksum:
+     description:
+       Used to disable HW checksum support. Here for backward
+-- 
+2.56.1
